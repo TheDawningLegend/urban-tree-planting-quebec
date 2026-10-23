@@ -219,6 +219,7 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Project data (keep the folder, ignore its contents)
-data/*
-!data/.gitkeep
+# Project data (keep the folders, ignore the files in them)
+data/**
+!data/**/
+!data/**/.gitkeep
