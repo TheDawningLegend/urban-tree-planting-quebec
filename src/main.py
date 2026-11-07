@@ -6,7 +6,7 @@ import rasterio
 from rasterio.warp import transform_bounds
 from rasterio.windows import from_bounds
 
-DATA_DIR = Path(__file__).parent / "data"
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 SATELLITE_DIR = DATA_DIR / "satellite_imagery"
 CANOPY_DIR = DATA_DIR / "canopy_cover"
 
