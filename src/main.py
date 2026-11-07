@@ -7,7 +7,7 @@ from rasterio.warp import transform_bounds
 from rasterio.windows import from_bounds
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-SATELLITE_DIR = DATA_DIR / "satellite_imagery"
+AERIAL_DIR = DATA_DIR / "aerial_imagery"
 CANOPY_DIR = DATA_DIR / "canopy_cover"
 
 
@@ -29,23 +29,23 @@ def describe_raster(path):
         print()
 
 
-def show_rasters(satellite_path, canopy_path, max_pixels=1500):
-    """Plot the satellite image, the canopy tile and the canopy under the image.
+def show_rasters(aerial_path, canopy_path, max_pixels=1500):
+    """Plot the aerial image, the canopy tile and the canopy under the image.
 
     Rasters are read downsampled to at most `max_pixels` per side so even the
     900 MB image displays quickly.
     """
-    with rasterio.open(satellite_path) as sat, rasterio.open(canopy_path) as canopy:
-        scale = max(sat.width, sat.height) / max_pixels
-        shape = (3, int(sat.height / scale), int(sat.width / scale))
-        rgb = np.moveaxis(sat.read([1, 2, 3], out_shape=shape), 0, -1)
+    with rasterio.open(aerial_path) as aerial, rasterio.open(canopy_path) as canopy:
+        scale = max(aerial.width, aerial.height) / max_pixels
+        shape = (3, int(aerial.height / scale), int(aerial.width / scale))
+        rgb = np.moveaxis(aerial.read([1, 2, 3], out_shape=shape), 0, -1)
 
         scale = max(canopy.width, canopy.height) / max_pixels
         shape = (int(canopy.height / scale), int(canopy.width / scale))
         canopy_full = canopy.read(1, out_shape=shape, masked=True)
 
-        # Satellite footprint expressed in the canopy file's coordinate system
-        footprint = transform_bounds(sat.crs, canopy.crs, *sat.bounds)
+        # Aerial image footprint expressed in the canopy file's coordinate system
+        footprint = transform_bounds(aerial.crs, canopy.crs, *aerial.bounds)
         window = from_bounds(*footprint, transform=canopy.transform)
         canopy_crop = canopy.read(1, window=window, masked=True)
         canopy_extent = (canopy.bounds.left, canopy.bounds.right,
@@ -58,17 +58,17 @@ def show_rasters(satellite_path, canopy_path, max_pixels=1500):
     fig, axes = plt.subplots(1, 3, figsize=(18, 6), layout="constrained")
 
     axes[0].imshow(rgb)
-    axes[0].set_title(f"Satellite image (RGB)\n{satellite_path.name}")
+    axes[0].set_title(f"Aerial image (RGB)\n{aerial_path.name}")
 
     axes[1].imshow(canopy_full, extent=canopy_extent, **height_range)
     left, bottom, right, top = footprint
     axes[1].plot([left, right, right, left, left], [bottom, bottom, top, top, bottom],
-                 color="#d62728", linewidth=2, label="Satellite image area")
+                 color="#d62728", linewidth=2, label="Aerial image area")
     axes[1].legend(loc="upper right")
     axes[1].set_title(f"Canopy tile\n{canopy_path.name}")
 
     image = axes[2].imshow(canopy_crop, **height_range)
-    axes[2].set_title("Canopy under the satellite image")
+    axes[2].set_title("Canopy under the aerial image")
 
     for ax in axes:
         ax.set_xticks([])
@@ -79,14 +79,14 @@ def show_rasters(satellite_path, canopy_path, max_pixels=1500):
 
 
 def main():
-    for folder in (SATELLITE_DIR, CANOPY_DIR):
+    for folder in (AERIAL_DIR, CANOPY_DIR):
         print(f"=== {folder.name} ===")
         for path in sorted(folder.glob("*.tif")):
             describe_raster(path)
 
-    satellite_path = next(SATELLITE_DIR.glob("*.tif"))
+    aerial_path = next(AERIAL_DIR.glob("*.tif"))
     canopy_path = next(CANOPY_DIR.glob("*.tif"))
-    show_rasters(satellite_path, canopy_path)
+    show_rasters(aerial_path, canopy_path)
 
 
 if __name__ == "__main__":
