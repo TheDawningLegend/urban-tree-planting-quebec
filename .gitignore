@@ -223,3 +223,9 @@ __marimo__/
 data/**
 !data/**/
 !data/**/.gitkeep
+
+# Claude Code
+.claude/
+.mcp.json
+CLAUDE.md
+CLAUDE.local.md
