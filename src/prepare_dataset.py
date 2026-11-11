@@ -17,7 +17,7 @@ import numpy as np
 import rasterio
 from rasterio.enums import Resampling
 from rasterio.transform import from_origin
-from rasterio.warp import reproject, transform_bounds
+from rasterio.warp import reproject
 from rasterio.windows import from_bounds
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -50,22 +50,28 @@ def tile_grid(src):
     return from_origin(src.bounds.left, src.bounds.top, RESOLUTION, RESOLUTION), shape
 
 
-def labels_on_grid(land_cover, crs, transform, shape):
-    """Land cover grouped into CLASSES and reprojected onto a grid."""
+def labels_on_grid(land_cover, crs, transform, shape, lookup=LOOKUP,
+                   resampling=Resampling.mode):
+    """Land cover grouped with `lookup` (CLASSES by default) and resampled onto a grid in `crs`.
+
+    The land cover is tagged EPSG:32187 (NAD83 / MTM 7), but its coordinates
+    are really NAD83(CSRS) like the aerial imagery: converting between the two
+    datums moves it ~1 m south of the imagery (see check_alignment.py). Its
+    coordinates are therefore used as is, as if they were already in `crs`.
+    """
     left, top = transform.c, transform.f
-    right, bottom = left + shape[1] * RESOLUTION, top - shape[0] * RESOLUTION
-    # Read the source area covering the grid, with a margin for the reprojection.
-    bounds = transform_bounds(crs, land_cover.crs, left, bottom, right, top)
-    margin = 10 * RESOLUTION
-    window = from_bounds(bounds[0] - margin, bounds[1] - margin, bounds[2] + margin,
-                         bounds[3] + margin, land_cover.transform).round_offsets().round_lengths()
+    right, bottom = left + shape[1] * transform.a, top + shape[0] * transform.e
+    # Read the source area covering the grid, with a margin for the resampling.
+    margin = 10 * transform.a
+    window = from_bounds(left - margin, bottom - margin, right + margin, top + margin,
+                         land_cover.transform).round_offsets().round_lengths()
     codes = land_cover.read(1, window=window, boundless=True, fill_value=IGNORE)
     # Group before resampling, so e.g. a mix of building and asphalt stays not plantable.
-    classes = LOOKUP[codes]
+    classes = lookup[codes]
     out = np.full(shape, IGNORE, dtype=np.uint8)
     reproject(classes, out, src_transform=land_cover.window_transform(window),
-              src_crs=land_cover.crs, src_nodata=IGNORE, dst_transform=transform,
-              dst_crs=crs, dst_nodata=IGNORE, resampling=Resampling.mode)
+              src_crs=crs, src_nodata=IGNORE, dst_transform=transform,
+              dst_crs=crs, dst_nodata=IGNORE, resampling=resampling)
     return out
 
 
@@ -83,16 +89,18 @@ def prepare_tile(aerial_path, land_cover, dest=DATASET_DIR):
     label_path = dest / "labels" / aerial_path.name
     if image_path.exists() and label_path.exists():
         return False
-    with rasterio.open(aerial_path) as src:
+    # Each file is only (re)built if missing, e.g. delete labels/ to rebuild only the labels.
+    with rasterio.open(image_path if image_path.exists() else aerial_path) as src:
         transform, shape = tile_grid(src)
         image = src.read([1, 2, 3], out_shape=(3, *shape), resampling=Resampling.average)
         crs = src.crs
-    labels = labels_on_grid(land_cover, crs, transform, shape)
-    labels[(image == 0).all(axis=0)] = IGNORE  # aerial NoData is black
-
     profile = dict(crs=crs, transform=transform, width=shape[1], height=shape[0],
                    dtype="uint8", compress="deflate", tiled=True)
-    write(image_path, image, dict(profile, count=3, nodata=0, photometric="RGB"))
+    if not image_path.exists():
+        write(image_path, image, dict(profile, count=3, nodata=0, photometric="RGB"))
+
+    labels = labels_on_grid(land_cover, crs, transform, shape)
+    labels[(image == 0).all(axis=0)] = IGNORE  # aerial NoData is black
     write(label_path, labels[np.newaxis], dict(profile, count=1, nodata=IGNORE))
     return True
 
