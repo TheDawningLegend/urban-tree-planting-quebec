@@ -53,7 +53,10 @@ def city_boundary(session):
 
 
 def city_tiles(session, city, project=PROJECT, file_format=FORMAT):
-    """Return the index properties of every tile of `project` intersecting `city`."""
+    """Return the index properties of every tile of `project` intersecting `city`.
+
+    Each tile also gets a 'geometry' key: its footprint as a shapely geometry in WGS 84.
+    """
     bbox = ",".join(map(str, city.bounds))
     tiles = []
     for layer in INDEX_LAYERS:
@@ -67,8 +70,10 @@ def city_tiles(session, city, project=PROJECT, file_format=FORMAT):
         result = response.json()
         if result["numberMatched"] != len(result["features"]):
             raise RuntimeError(f"{layer}: server returned only part of the tiles")
-        tiles += [f["properties"] for f in result["features"]
-                  if shape(f["geometry"]).intersects(city)]
+        for feature in result["features"]:
+            geometry = shape(feature["geometry"])
+            if geometry.intersects(city):
+                tiles.append({**feature["properties"], "geometry": geometry})
     return sorted(tiles, key=lambda t: t["NOM_FICHIER"])
 
 
