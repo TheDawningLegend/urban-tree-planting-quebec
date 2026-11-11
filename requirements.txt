@@ -1,5 +1,6 @@
 matplotlib
 numpy
+PyQt6
 rasterio
 requests
 shapely
