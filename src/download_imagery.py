@@ -12,7 +12,7 @@ import shutil
 from pathlib import Path
 
 import requests
-from shapely.geometry import shape
+from shapely.geometry import Polygon, shape
 from shapely.ops import unary_union
 
 IMAGERY_DIR = Path(__file__).resolve().parent.parent / "data" / "aerial_imagery"
@@ -40,10 +40,16 @@ CITY_BOROUGHS_URL = (
 
 
 def city_boundary(session):
-    """Return the Ville de Québec limits as a shapely geometry in WGS 84."""
+    """Return the Ville de Québec limits as a shapely geometry in WGS 84.
+
+    The boroughs leave holes where other territories are enclaved in the city
+    (L'Ancienne-Lorette, Wendake). Those holes are filled so the imagery is
+    continuous; otherwise tiles lying entirely inside them are skipped.
+    """
     response = session.get(CITY_BOROUGHS_URL, timeout=60)
     response.raise_for_status()
-    return unary_union([shape(f["geometry"]) for f in response.json()["features"]])
+    city = unary_union([shape(f["geometry"]) for f in response.json()["features"]])
+    return unary_union([Polygon(p.exterior) for p in getattr(city, "geoms", [city])])
 
 
 def city_tiles(session, city, project=PROJECT, file_format=FORMAT):
