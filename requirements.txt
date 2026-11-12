@@ -1,6 +1,11 @@
+# PyTorch: on an older NVIDIA GPU (e.g. GeForce MX150), install the CUDA 12.6 build first:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 matplotlib
 numpy
 PyQt6
 rasterio
 requests
+segmentation-models-pytorch
 shapely
+torch
+torchvision
