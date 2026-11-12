@@ -1,13 +1,14 @@
 """Run the trained model on an image of any size.
 
-The image is cut into overlapping windows; the class probabilities of the
-windows are averaged where they overlap, which avoids visible seams.
+The image first has its colours matched to the training imagery, then is
+cut into overlapping windows; the class probabilities of the windows are
+averaged where they overlap, which avoids visible seams.
 """
 import numpy as np
 import torch
 
 from prepare_dataset import CLASSES
-from train import MEAN, MODELS_DIR, STD, create_model
+from train import MEAN, MODELS_DIR, STD, create_model, match_colours
 
 WINDOW = 512   # window side in pixels, a multiple of 32 as the U-Net needs
 OVERLAP = 64   # pixels shared by neighbouring windows
@@ -33,6 +34,7 @@ def starts(size):
 def predict_image(model, device, image):
     """Return the predicted class of each pixel of an RGB uint8 image (3, rows, cols)."""
     _, rows, cols = image.shape
+    image = match_colours(image)
     # Pad small images up to a full window.
     pad_rows, pad_cols = max(0, WINDOW - rows), max(0, WINDOW - cols)
     image = np.pad(image, ((0, 0), (0, pad_rows), (0, pad_cols)), mode="reflect")
