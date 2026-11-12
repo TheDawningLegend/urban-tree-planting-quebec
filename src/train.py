@@ -4,7 +4,9 @@ Usage: python src/train.py
 
 A U-Net with an ImageNet-pretrained ResNet-18 encoder learns to predict the 4
 classes (tree, plantable, not plantable, water) from RGB only, so that it can
-later run on other imagery. Tiles are split by 2 km blocks into train,
+later run on other imagery. To that end, every image has its colours matched
+to REFERENCE (see match_colours), here and in predict.py, and training adds
+strong colour, blur and noise changes. Tiles are split by 2 km blocks into train,
 validation and test sets, so that neighbouring (and thus similar) areas never
 end up on both sides. Each epoch trains on random patches with flips,
 rotations and colour changes, then reports the IoU of each class on fixed
@@ -19,6 +21,7 @@ import numpy as np
 import rasterio
 import segmentation_models_pytorch as smp
 import torch
+import torchvision.transforms.functional as TF
 from rasterio.windows import Window
 from torch.utils.data import DataLoader, Dataset
 
@@ -40,6 +43,10 @@ SPLIT = {"val": 0.15, "test": 0.15}  # rest is train
 # ImageNet statistics, expected by the pretrained encoder.
 MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
+
+# Mean and standard deviation of the red, green and blue of the 2021 training
+# imagery, which every image is matched to (see match_colours).
+REFERENCE = {"mean": np.array([112.8, 110.8, 89.5]), "std": np.array([56.2, 49.3, 46.5])}
 
 
 def split_of(name):
@@ -63,14 +70,48 @@ def tiles(split):
             if split_of(p.name) == split]
 
 
-def read_patch(name, row, col):
-    """Return the (image, labels) patch of a tile at (row, col), as uint8 arrays."""
+def colour_stats(image):
+    """Mean and standard deviation of each band over the non-black pixels of `image`."""
+    pixels = image[:, image.any(0)].astype(np.float32)
+    if pixels.shape[1] == 0:
+        return REFERENCE["mean"], REFERENCE["std"]
+    return pixels.mean(1), pixels.std(1) + 1e-6
+
+
+def match_colours(image, stats=None):
+    """Return `image` (uint8, bands first) with the colours of REFERENCE.
+
+    Each band is shifted and scaled so that its mean and standard deviation
+    become those of the training imagery, using `stats` (from colour_stats)
+    or those of the image itself. Imagery from another flight can be much
+    darker or bluer; this undoes most of it. Black (NoData) pixels stay black.
+    """
+    mean, std = colour_stats(image) if stats is None else stats
+    scale = (REFERENCE["std"] / std)[:, None, None]
+    out = (image - mean[:, None, None]) * scale + REFERENCE["mean"][:, None, None]
+    out = np.clip(out, 1, 255).astype(np.uint8)
+    out[:, ~image.any(0)] = 0
+    return out
+
+
+def tile_stats(name):
+    """colour_stats of a whole dataset tile, from a reduced read."""
+    with rasterio.open(DATASET_DIR / "images" / name) as src:
+        return colour_stats(src.read(out_shape=(3, src.height // 4, src.width // 4)))
+
+
+def read_patch(name, row, col, stats):
+    """Return the (image, labels) patch of a tile at (row, col), as uint8 arrays.
+
+    The image is colour matched with `stats`, those of the whole tile, as
+    predict.py does with whole images.
+    """
     window = Window(col, row, PATCH, PATCH)
     with rasterio.open(DATASET_DIR / "images" / name) as src:
         image = src.read(window=window)
     with rasterio.open(DATASET_DIR / "labels" / name) as src:
         labels = src.read(1, window=window)
-    return image, labels
+    return match_colours(image, stats), labels
 
 
 def to_tensors(image, labels):
@@ -83,6 +124,7 @@ class RandomPatches(Dataset):
 
     def __init__(self, names, length):
         self.names, self.length = names, length
+        self.stats = {name: tile_stats(name) for name in names}
 
     def __len__(self):
         return self.length
@@ -93,7 +135,7 @@ class RandomPatches(Dataset):
         with rasterio.open(DATASET_DIR / "images" / name) as src:
             height, width = src.height, src.width
         image, labels = read_patch(name, rng.integers(height - PATCH + 1),
-                                   rng.integers(width - PATCH + 1))
+                                   rng.integers(width - PATCH + 1), self.stats[name])
         # Flips and rotations: aerial images have no "up".
         k = rng.integers(4)
         image, labels = np.rot90(image, k, (1, 2)), np.rot90(labels, k)
@@ -104,15 +146,23 @@ class RandomPatches(Dataset):
 
 
 def augment_colours(image, rng):
-    """Randomly change brightness, contrast and colour balance of a normalized image.
+    """Randomly change the colours, sharpness and noise of a normalized image.
 
-    Other imagery (other years, cameras, seasons) looks different; this keeps
-    the model from relying on the exact colours of the 2021 flight.
+    Other imagery (other years, cameras, seasons) looks different, even after
+    match_colours; this keeps the model from relying on the exact look of the
+    2021 flight.
     """
     rgb = image * STD + MEAN
-    rgb = rgb * rng.uniform(0.7, 1.3)                                       # brightness
-    rgb = (rgb - rgb.mean()) * rng.uniform(0.7, 1.3) + rgb.mean()           # contrast
-    rgb = rgb * torch.from_numpy(rng.uniform(0.9, 1.1, 3)).float().view(3, 1, 1)  # colour cast
+    rgb = rgb * rng.uniform(0.6, 1.4)                                       # brightness
+    rgb = (rgb - rgb.mean()) * rng.uniform(0.6, 1.4) + rgb.mean()           # contrast
+    rgb = rgb * torch.from_numpy(rng.uniform(0.8, 1.2, 3)).float().view(3, 1, 1)  # colour cast
+    grey = rgb.mean(0, keepdim=True)
+    rgb = (rgb - grey) * rng.uniform(0.6, 1.4) + grey                       # saturation
+    rgb = rgb.clamp(0, 1) ** rng.uniform(0.7, 1.4)                          # gamma
+    if rng.random() < 0.3:                                                  # blur
+        rgb = TF.gaussian_blur(rgb, kernel_size=7, sigma=float(rng.uniform(0.3, 1.5)))
+    if rng.random() < 0.3:                                                  # noise
+        rgb = rgb + torch.randn_like(rgb) * rng.uniform(0, 0.03)
     return (rgb.clamp(0, 1) - MEAN) / STD
 
 
@@ -121,6 +171,7 @@ class FixedPatches(Dataset):
 
     def __init__(self, names, seed=0):
         rng = random.Random(seed)
+        self.stats = {name: tile_stats(name) for name in names}
         self.patches = []
         for name in names:
             with rasterio.open(DATASET_DIR / "images" / name) as src:
@@ -133,7 +184,8 @@ class FixedPatches(Dataset):
         return len(self.patches)
 
     def __getitem__(self, index):
-        return to_tensors(*read_patch(*self.patches[index]))
+        name, row, col = self.patches[index]
+        return to_tensors(*read_patch(name, row, col, self.stats[name]))
 
 
 def create_model(pretrained=True):
