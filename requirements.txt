@@ -1,4 +1,6 @@
-# PyTorch: on an older NVIDIA GPU (e.g. GeForce MX150), install the CUDA 12.6 build first:
+# PyTorch: install the CUDA build first (on Windows the default from PyPI is CPU only):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# On an older NVIDIA GPU (e.g. GeForce MX150), use the CUDA 12.6 build instead:
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 matplotlib
 numpy
