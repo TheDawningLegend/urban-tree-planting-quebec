@@ -21,6 +21,7 @@ PREVIEW_DIR = DATA_DIR / "preview"
 PREVIEW_RES = 2.5  # preview pixel size in metres (1 km tile -> 400 x 400 px)
 # Largest area the model is run on at once (16 km² is 64 million pixels at 0.5 m).
 MAX_DETECT_AREA = 16e6
+ZOOM_STEP = 1.25  # zoom factor for one scroll wheel notch
 # Exported figures (for the poster): image width in pixels and print resolution.
 FIGURES_DIR = DATA_DIR / "figures"
 EXPORT_PIXELS = 3000
@@ -141,11 +142,14 @@ class AerialViewer:
     Opens on the whole area covered by the aerial tiles. Zoomed out, the view
     is drawn from cached previews; zoomed in past the preview resolution, the
     visible area is re-read from the original files (down to 12 cm). The view
-    is redrawn as soon as panning or zooming pauses. The "Detect" button runs
-    the model on the visible area and shows the predicted classes on top; they
-    stay in place while panning, until the next detection. The sliders set the
-    canopy and prediction opacities (0 hides them). The "Export figure" button
-    saves the visible area as a figure for the poster (see export).
+    is redrawn as soon as panning or zooming pauses. Drag with the left mouse
+    button to pan and use the scroll wheel to zoom around the cursor (the
+    toolbar's home button goes back to the whole area). The "Detect" button
+    runs the model on the visible area and shows the predicted classes on top;
+    they stay in place while panning, until the next detection, and the
+    "Hide detection" button hides or shows them. The sliders set the canopy
+    and prediction opacities (0 hides them). The "Export figure" button saves
+    the visible area as a figure for the poster (see export).
     """
 
     def __init__(self, paths, canopy_opacity=0.5, prediction_opacity=0.6):
@@ -167,10 +171,14 @@ class AerialViewer:
         extent = (self.left, self.left + width * PREVIEW_RES,
                   self.top - height * PREVIEW_RES, self.top)
 
-        self.fig, axes = plt.subplot_mosaic(
-            [["map", "map"], ["canopy", "prediction"], ["detect", "export"]],
-            figsize=(11, 10), height_ratios=[40, 1, 1.4], layout="constrained")
-        self.ax = axes["map"]
+        # Map and controls in separate subfigures, so that the canopy colorbar
+        # next to the map doesn't squeeze the controls below it.
+        self.fig = plt.figure(figsize=(11, 10), layout="constrained")
+        map_fig, controls_fig = self.fig.subfigures(2, 1, height_ratios=[40, 3.5])
+        self.ax = map_fig.subplots()
+        axes = controls_fig.subplot_mosaic(
+            [["canopy"] * 3 + ["prediction"] * 3,
+             ["detect"] * 2 + ["toggle"] * 2 + ["export"] * 2], height_ratios=[1, 1.4])
         self.ax.set_facecolor("black")
         # Coarse copy of the whole mosaic, shown while a detailed view is computed.
         step = max(1, max(height, width) // 2000)
@@ -184,8 +192,8 @@ class AerialViewer:
         self.canopy_view = self.ax.imshow(np.ma.masked_equal(blank, 0), extent=extent,
                                           zorder=3, cmap=cmap, vmin=2, vmax=30,
                                           alpha=canopy_opacity, interpolation="nearest")
-        self.fig.colorbar(self.canopy_view, ax=self.ax, shrink=0.6, extend="max",
-                          label="Canopy height (m)")
+        map_fig.colorbar(self.canopy_view, ax=self.ax, shrink=0.6, extend="max",
+                         label="Canopy height (m)")
         self.ax.set_xlabel(f"x (m, {self.crs})")
 
         self.slider = Slider(axes["canopy"], "Canopy opacity", 0, 1, valinit=canopy_opacity)
@@ -202,6 +210,9 @@ class AerialViewer:
             lambda value: self.set_opacity(self.prediction_view, value))
         self.detect_button = Button(axes["detect"], "Detect on visible area")
         self.detect_button.on_clicked(self.detect)
+        self.legend = None
+        self.toggle_button = Button(axes["toggle"], "Hide detection")
+        self.toggle_button.on_clicked(self.toggle_detection)
         self.export_button = Button(axes["export"], "Export figure")
         self.export_button.on_clicked(self.export)
         self.status = self.source = ""
@@ -214,8 +225,61 @@ class AerialViewer:
         self.fig.canvas.mpl_connect("resize_event", lambda _: self.timer.start())
         self.timer.start()
 
+        # Mouse navigation: drag to pan, scroll to zoom.
+        self.drag = None
+        self.fig.canvas.mpl_connect("button_press_event", self.start_drag)
+        self.fig.canvas.mpl_connect("motion_notify_event", self.drag_to)
+        self.fig.canvas.mpl_connect("button_release_event", self.end_drag)
+        self.fig.canvas.mpl_connect("scroll_event", self.zoom)
+
     def set_opacity(self, artist, value):
         artist.set_alpha(value)
+        self.fig.canvas.draw_idle()
+
+    def start_drag(self, event):
+        toolbar = self.fig.canvas.toolbar
+        if (event.inaxes is not self.ax or event.button != 1
+                or (toolbar is not None and toolbar.mode)):  # leave the toolbar modes alone
+            return
+        self.drag = (event.x, event.y, self.ax.get_xlim(), self.ax.get_ylim())
+
+    def drag_to(self, event):
+        if self.drag is None:
+            return
+        x, y, (x0, x1), (y0, y1) = self.drag
+        # Screen pixels to metres, from the limits at the start of the drag.
+        dx = (event.x - x) * (x1 - x0) / self.ax.bbox.width
+        dy = (event.y - y) * (y1 - y0) / self.ax.bbox.height
+        self.ax.set_xlim(x0 - dx, x1 - dx)
+        self.ax.set_ylim(y0 - dy, y1 - dy)
+        self.fig.canvas.draw_idle()
+
+    def end_drag(self, _event):
+        self.drag = None
+
+    def zoom(self, event):
+        """Zoom in (scroll up) or out around the point under the cursor."""
+        if event.inaxes is not self.ax:
+            return
+        factor = ZOOM_STEP ** -event.step
+        x, y = event.xdata, event.ydata
+        x0, x1 = self.ax.get_xlim()
+        y0, y1 = self.ax.get_ylim()
+        self.ax.set_xlim(x + (x0 - x) * factor, x + (x1 - x) * factor)
+        self.ax.set_ylim(y + (y0 - y) * factor, y + (y1 - y) * factor)
+        self.fig.canvas.draw_idle()
+
+    def toggle_detection(self, _event=None):
+        """Hide or show the last detection (and its legend)."""
+        if self.legend is None:
+            self.set_status("No detection yet: press \"Detect on visible area\"")
+            return
+        self.show_detection(not self.prediction_view.get_visible())
+
+    def show_detection(self, visible):
+        self.prediction_view.set_visible(visible)
+        self.legend.set_visible(visible)
+        self.toggle_button.label.set_text("Hide detection" if visible else "Show detection")
         self.fig.canvas.draw_idle()
 
     def view_bounds(self):
@@ -298,11 +362,11 @@ class AerialViewer:
         self.prediction_view.set_cmap(ListedColormap(COLOURS))
         self.prediction_view.set_clim(-0.5, len(COLOURS) - 0.5)
         self.prediction_view.set_extent(grid_extent(transform, classes.shape))
-        self.prediction_view.set_visible(True)
         shares = class_shares(classes, len(COLOURS))
-        self.ax.legend(handles=[Patch(color=c, label=f"{name} ({share:.0%})")
+        self.legend = self.ax.legend(handles=[Patch(color=c, label=f"{name} ({share:.0%})")
                                 for c, name, share in zip(COLOURS, CLASS_NAMES, shares)],
                        loc="upper right", title="Prediction", framealpha=0.8)
+        self.show_detection(True)
         self.set_status(f"Detected on {area / 1e6:.2f} km²: {shares[1]:.0%} plantable")
         print(self.status)
 
