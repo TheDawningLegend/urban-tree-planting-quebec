@@ -22,7 +22,9 @@ from train import CLASS_NAMES, tiles
 PREDICTIONS_DIR = DATASET_DIR.parent / "predictions"
 EXAMPLES = 6     # number of validation tiles shown
 AREA = 600       # side of the shown area in pixels (300 m at 0.5 m)
-COLOURS = ["#1a9641", "#fdd835", "#d7191c", "#2b83ba"]  # tree, plantable, not plantable, water
+# tree, plantable, not plantable, water. Not plantable is gray rather than red,
+# which colour-blind readers can't tell from the tree green.
+COLOURS = ["#1a9641", "#fdd835", "#5c5c5c", "#2b83ba"]
 
 
 def show_tile(name, model, device):
