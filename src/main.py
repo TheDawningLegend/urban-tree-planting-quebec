@@ -1,3 +1,12 @@
+"""Interactive map of the aerial imagery, to run the model on any area and export figures.
+
+Usage: python src/main.py
+
+Opens a window over all the tiles in data/aerial_imagery/. Drag to pan and
+scroll to zoom. "Detect on visible area" runs the model on what is in view
+and shows the predicted classes on top; "Hide detection" hides or shows them
+again. "Export figure" saves the view to data/figures/ for the poster.
+"""
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -9,18 +18,16 @@ from matplotlib.patches import Patch
 from matplotlib.widgets import Button, Slider
 from rasterio.enums import Resampling
 from rasterio.merge import merge
-from rasterio.transform import array_bounds, from_origin
-from rasterio.warp import reproject, transform_bounds
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 AERIAL_DIR = DATA_DIR / "aerial_imagery"
-CANOPY_DIR = DATA_DIR / "canopy_cover"
 # Small downsampled copies of the aerial tiles, so the whole mosaic can be
 # shown without decoding every full-resolution file each time.
 PREVIEW_DIR = DATA_DIR / "preview"
 PREVIEW_RES = 2.5  # preview pixel size in metres (1 km tile -> 400 x 400 px)
 # Largest area the model is run on at once (16 km² is 64 million pixels at 0.5 m).
 MAX_DETECT_AREA = 16e6
+ZOOM_STEP = 1.25  # zoom factor for one scroll wheel notch
 # Exported figures (for the poster): image width in pixels and print resolution.
 FIGURES_DIR = DATA_DIR / "figures"
 EXPORT_PIXELS = 3000
@@ -66,35 +73,6 @@ def preview_mosaic(bounds):
     return mosaic, (left, top)
 
 
-def canopy_on_grid(crs, transform, shape):
-    """Reproject the canopy tiles onto a grid; returns heights in m, 0 = no canopy."""
-    out = np.zeros(shape, dtype=np.uint8)
-    left, bottom, right, top = array_bounds(*shape, transform)
-    for path in sorted(CANOPY_DIR.glob("*.tif")):
-        with rasterio.open(path) as src:
-            l, b, r, t = transform_bounds(src.crs, crs, *src.bounds)
-            if l >= right or r <= left or b >= top or t <= bottom:
-                continue
-            tile = np.zeros(shape, dtype=np.uint8)
-            reproject(rasterio.band(src, 1), tile, dst_transform=transform, dst_crs=crs,
-                      src_nodata=0, dst_nodata=0, resampling=Resampling.nearest)
-        np.maximum(out, tile, out=out)  # neighbouring canopy tiles overlap a little
-    return out
-
-
-def canopy_preview(crs, transform, shape):
-    """Canopy reprojected onto the aerial preview grid, cached on disk."""
-    cache = PREVIEW_DIR / f"canopy_{transform.c:.0f}_{transform.f:.0f}_{shape[0]}x{shape[1]}.npy"
-    if cache.exists():
-        return np.load(cache)
-    print("Reprojecting the canopy onto the aerial grid (cached for next time)...")
-    canopy = canopy_on_grid(crs, transform, shape)
-    for old in PREVIEW_DIR.glob("canopy_*.npy"):  # grid changed: drop stale caches
-        old.unlink()
-    np.save(cache, canopy)
-    return canopy
-
-
 def grid_extent(transform, shape):
     """imshow extent (left, right, bottom, top) of a north-up grid."""
     rows, cols = shape
@@ -118,6 +96,20 @@ def view_window(array, extent, x0, y0, x1, y1):
     return array[max(r0, 0):r1, max(c0, 0):c1]
 
 
+def class_colours():
+    """Colour map of the predicted classes, one colour per class value."""
+    from show_predictions import COLOURS  # imports torch: only when needed
+    return ListedColormap(COLOURS)
+
+
+def class_legend(shares):
+    """Legend handles for the predicted classes, with the share of each in the label."""
+    from show_predictions import COLOURS
+    from train import CLASS_NAMES
+    return [Patch(color=c, label=f"{name} ({share:.0%})")
+            for c, name, share in zip(COLOURS, CLASS_NAMES, shares)]
+
+
 def add_scale_bar(ax):
     """Draw a white scale bar in the lower left corner of a map in metres."""
     x0, x1 = ax.get_xlim()
@@ -135,20 +127,49 @@ def add_scale_bar(ax):
             va="bottom", path_effects=[patheffects.withStroke(linewidth=3, foreground="black")])
 
 
-class AerialViewer:
-    """Pan/zoom window over all downloaded aerial tiles with the canopy on top.
+def save_figure(path, view, image, extent, classes=None, classes_extent=None, opacity=0.6):
+    """Save a figure of the area `view` (x0, y0, x1, y1) to `path` as PNG and PDF.
 
-    Opens on the whole area covered by the aerial tiles. Zoomed out, the view
-    is drawn from cached previews; zoomed in past the preview resolution, the
-    visible area is re-read from the original files (down to 12 cm). The view
-    is redrawn as soon as panning or zooming pauses. The "Detect" button runs
-    the model on the visible area and shows the predicted classes on top; they
-    stay in place while panning, until the next detection. The sliders set the
-    canopy and prediction opacities (0 hides them). The "Export figure" button
-    saves the visible area as a figure for the poster (see export).
+    One panel with the aerial `image` (RGBA, with its imshow `extent`), plus a
+    second one with the predicted `classes` on top when given, and a legend
+    with the share of each class in the view. Both panels have a scale bar;
+    there is no title, the poster gives it.
+    """
+    x0, y0, x1, y1 = view
+    panels = 1 if classes is None else 2
+    with plt.rc_context({"font.size": 14}):
+        fig, axes = plt.subplots(1, panels, squeeze=False, layout="constrained",
+                                 figsize=(7 * panels, 7 * (y1 - y0) / (x1 - x0) + 0.8))
+        for ax in axes[0]:
+            ax.imshow(image, extent=extent, interpolation="antialiased")
+            ax.set_xlim(x0, x1)
+            ax.set_ylim(y0, y1)
+            ax.set_axis_off()
+            add_scale_bar(ax)
+        if classes is not None:
+            cmap = class_colours()
+            axes[0, 1].imshow(classes, extent=classes_extent, cmap=cmap, vmin=-0.5,
+                              vmax=cmap.N - 0.5, interpolation="nearest", alpha=opacity)
+            shares = class_shares(view_window(classes, classes_extent, *view), cmap.N)
+            fig.legend(handles=class_legend(shares), loc="outside lower center",
+                       ncol=cmap.N, frameon=False)
+        for suffix in (".png", ".pdf"):
+            # Not with_suffix: names like "..._1.5km" already contain a dot.
+            fig.savefig(f"{path}{suffix}", dpi=EXPORT_DPI, bbox_inches="tight",
+                        pad_inches=0.05, transparent=True)
+        plt.close(fig)
+
+
+class AerialViewer:
+    """Pan/zoom window over all downloaded aerial tiles, with the model on demand.
+
+    Opens on the whole area covered by the tiles. Zoomed out, the view is
+    drawn from cached previews; zoomed in past the preview resolution, it is
+    re-read from the original files (down to 12 cm). The view is redrawn as
+    soon as panning or zooming pauses.
     """
 
-    def __init__(self, paths, canopy_opacity=0.5, prediction_opacity=0.6):
+    def __init__(self, paths, prediction_opacity=0.6):
         self.bounds = {}
         crs = set()
         for path in paths:
@@ -162,15 +183,17 @@ class AerialViewer:
 
         self.mosaic, (self.left, self.top) = preview_mosaic(self.bounds)
         height, width = self.mosaic.shape[:2]
-        self.canopy = canopy_preview(self.crs, from_origin(self.left, self.top, PREVIEW_RES,
-                                                           PREVIEW_RES), (height, width))
-        extent = (self.left, self.left + width * PREVIEW_RES,
-                  self.top - height * PREVIEW_RES, self.top)
+        # Area covered by the tiles, as an imshow extent (left, right, bottom, top).
+        self.extent = extent = (self.left, self.left + width * PREVIEW_RES,
+                                self.top - height * PREVIEW_RES, self.top)
 
-        self.fig, axes = plt.subplot_mosaic(
-            [["map", "map"], ["canopy", "prediction"], ["detect", "export"]],
-            figsize=(11, 10), height_ratios=[40, 1, 1.4], layout="constrained")
-        self.ax = axes["map"]
+        # Map and controls in separate subfigures, each with its own layout.
+        self.fig = plt.figure(figsize=(11, 10), layout="constrained")
+        map_fig, controls_fig = self.fig.subfigures(2, 1, height_ratios=[40, 3.5])
+        self.ax = map_fig.subplots()
+        axes = controls_fig.subplot_mosaic(
+            [["prediction"] * 6,
+             ["detect"] * 2 + ["toggle"] * 2 + ["export"] * 2], height_ratios=[1, 1.4])
         self.ax.set_facecolor("black")
         # Coarse copy of the whole mosaic, shown while a detailed view is computed.
         step = max(1, max(height, width) // 2000)
@@ -179,32 +202,24 @@ class AerialViewer:
         blank = np.zeros((1, 1), dtype=np.uint8)
         self.view = self.ax.imshow(np.dstack([blank] * 3), extent=extent, zorder=2,
                                    visible=False)
-        cmap = plt.get_cmap("viridis").copy()
-        cmap.set_bad(alpha=0)  # no canopy: fully transparent
-        self.canopy_view = self.ax.imshow(np.ma.masked_equal(blank, 0), extent=extent,
-                                          zorder=3, cmap=cmap, vmin=2, vmax=30,
-                                          alpha=canopy_opacity, interpolation="nearest")
-        self.fig.colorbar(self.canopy_view, ax=self.ax, shrink=0.6, extend="max",
-                          label="Canopy height (m)")
         self.ax.set_xlabel(f"x (m, {self.crs})")
 
-        self.slider = Slider(axes["canopy"], "Canopy opacity", 0, 1, valinit=canopy_opacity)
-        self.slider.on_changed(lambda value: self.set_opacity(self.canopy_view, value))
-
         # Model prediction, filled by detect().
-        self.model = None
+        self.model = self.device = self.legend = None
         self.prediction_view = self.ax.imshow(np.ma.masked_all((1, 1)), extent=extent, zorder=4,
                                               alpha=prediction_opacity, interpolation="nearest",
                                               visible=False)
         self.prediction_slider = Slider(axes["prediction"], "Prediction opacity", 0, 1,
                                         valinit=prediction_opacity)
-        self.prediction_slider.on_changed(
-            lambda value: self.set_opacity(self.prediction_view, value))
+        self.prediction_slider.on_changed(self.set_prediction_opacity)
         self.detect_button = Button(axes["detect"], "Detect on visible area")
         self.detect_button.on_clicked(self.detect)
+        self.toggle_button = Button(axes["toggle"], "Hide detection")
+        self.toggle_button.on_clicked(self.toggle_detection)
         self.export_button = Button(axes["export"], "Export figure")
         self.export_button.on_clicked(self.export)
-        self.status = self.source = ""
+        # Title: where the view is drawn from, and the last message for the user.
+        self.source = self.status = ""
 
         self.timer = self.fig.canvas.new_timer(interval=250)
         self.timer.single_shot = True
@@ -214,21 +229,75 @@ class AerialViewer:
         self.fig.canvas.mpl_connect("resize_event", lambda _: self.timer.start())
         self.timer.start()
 
-    def set_opacity(self, artist, value):
-        artist.set_alpha(value)
+        # Mouse navigation: drag to pan, scroll to zoom.
+        self.drag = None
+        self.fig.canvas.mpl_connect("button_press_event", self.start_drag)
+        self.fig.canvas.mpl_connect("motion_notify_event", self.drag_to)
+        self.fig.canvas.mpl_connect("button_release_event", self.end_drag)
+        self.fig.canvas.mpl_connect("scroll_event", self.zoom)
+
+    def set_prediction_opacity(self, value):
+        self.prediction_view.set_alpha(value)
+        self.fig.canvas.draw_idle()
+
+    # Mouse navigation (the toolbar's home button goes back to the whole area).
+
+    def start_drag(self, event):
+        """Start panning on a left click in the map, unless a toolbar mode is on."""
+        toolbar = self.fig.canvas.toolbar
+        if (event.inaxes is not self.ax or event.button != 1
+                or (toolbar is not None and toolbar.mode)):  # leave the toolbar modes alone
+            return
+        self.drag = (event.x, event.y, self.ax.get_xlim(), self.ax.get_ylim())
+
+    def drag_to(self, event):
+        if self.drag is None:
+            return
+        x, y, (x0, x1), (y0, y1) = self.drag
+        # Screen pixels to metres, from the limits at the start of the drag.
+        dx = (event.x - x) * (x1 - x0) / self.ax.bbox.width
+        dy = (event.y - y) * (y1 - y0) / self.ax.bbox.height
+        self.ax.set_xlim(x0 - dx, x1 - dx)
+        self.ax.set_ylim(y0 - dy, y1 - dy)
+        self.fig.canvas.draw_idle()
+
+    def end_drag(self, _event):
+        self.drag = None
+
+    def zoom(self, event):
+        """Zoom in (scroll up) or out around the point under the cursor."""
+        if event.inaxes is not self.ax:
+            return
+        factor = ZOOM_STEP ** -event.step
+        x, y = event.xdata, event.ydata
+        x0, x1 = self.ax.get_xlim()
+        y0, y1 = self.ax.get_ylim()
+        self.ax.set_xlim(x + (x0 - x) * factor, x + (x1 - x) * factor)
+        self.ax.set_ylim(y + (y0 - y) * factor, y + (y1 - y) * factor)
+        self.fig.canvas.draw_idle()
+
+    def toggle_detection(self, _event=None):
+        """Hide or show the last detection (and its legend)."""
+        if self.legend is None:
+            self.set_status("No detection yet: press \"Detect on visible area\"")
+            return
+        self.show_detection(not self.prediction_view.get_visible())
+
+    def show_detection(self, visible):
+        self.prediction_view.set_visible(visible)
+        self.legend.set_visible(visible)
+        self.toggle_button.label.set_text("Hide detection" if visible else "Show detection")
         self.fig.canvas.draw_idle()
 
     def view_bounds(self):
         """The visible area (x0, y0, x1, y1), cut to the area covered by the tiles."""
         x0, x1 = sorted(self.ax.get_xlim())
         y0, y1 = sorted(self.ax.get_ylim())
-        return (max(x0, min(b.left for b in self.bounds.values())),
-                max(y0, min(b.bottom for b in self.bounds.values())),
-                min(x1, max(b.right for b in self.bounds.values())),
-                min(y1, max(b.top for b in self.bounds.values())))
+        left, right, bottom, top = self.extent
+        return max(x0, left), max(y0, bottom), min(x1, right), min(y1, top)
 
     def from_previews(self, x0, y0, x1, y1, res):
-        """Slice the preview mosaics to the view, skipping pixels to match `res`."""
+        """Slice the preview mosaic to the view, skipping pixels to match `res`."""
         height, width = self.mosaic.shape[:2]
         step = max(1, int(res / PREVIEW_RES))
         c0 = int(np.clip((x0 - self.left) // PREVIEW_RES, 0, width))
@@ -236,14 +305,14 @@ class AerialViewer:
         r0 = int(np.clip((self.top - y1) // PREVIEW_RES, 0, height))
         r1 = int(np.clip(np.ceil((self.top - y0) / PREVIEW_RES), 0, height))
         window = (slice(r0, r1, step), slice(c0, c1, step))
-        image, canopy = self.mosaic[window], self.canopy[window]
+        image = self.mosaic[window]
         if image.size == 0:
-            return None, None, None
+            return None, None
         rows, cols = image.shape[:2]
-        return image, canopy, (self.left + c0 * PREVIEW_RES,
-                               self.left + (c0 + cols * step) * PREVIEW_RES,
-                               self.top - (r0 + rows * step) * PREVIEW_RES,
-                               self.top - r0 * PREVIEW_RES)
+        return image, (self.left + c0 * PREVIEW_RES,
+                       self.left + (c0 + cols * step) * PREVIEW_RES,
+                       self.top - (r0 + rows * step) * PREVIEW_RES,
+                       self.top - r0 * PREVIEW_RES)
 
     def read_tiles(self, x0, y0, x1, y1, res, resampling=Resampling.nearest):
         """Read an area of the full-resolution files at `res` metres per pixel.
@@ -258,22 +327,21 @@ class AerialViewer:
         return merge(paths, bounds=(x0, y0, x1, y1), res=res, indexes=[1, 2, 3],
                      resampling=resampling)
 
-    def from_tiles(self, x0, y0, x1, y1, res):
-        """Read the view from the full-resolution files at `res` metres per pixel."""
-        data, transform = self.read_tiles(x0, y0, x1, y1, res)
+    def from_tiles(self, x0, y0, x1, y1, res, resampling=Resampling.nearest):
+        """read_tiles as an RGB image (bands last) and its imshow extent."""
+        data, transform = self.read_tiles(x0, y0, x1, y1, res, resampling)
         if data is None:
-            return None, None, None
-        image = np.moveaxis(data, 0, -1)
-        canopy = canopy_on_grid(self.crs, transform, image.shape[:2])
-        return image, canopy, grid_extent(transform, image.shape[:2])
+            return None, None
+        return np.moveaxis(data, 0, -1), grid_extent(transform, data.shape[1:])
 
     def detect(self, _event=None):
-        """Run the model on the visible area and show the predicted classes."""
+        """Run the model on the visible area and show the predicted classes.
+
+        They stay in place while panning, until the next detection.
+        """
         # Imported here: torch is slow to load and not needed just to browse.
         from predict import load_model, predict_image
         from prepare_dataset import RESOLUTION
-        from show_predictions import COLOURS
-        from train import CLASS_NAMES
 
         x0, y0, x1, y1 = self.view_bounds()
         area = (x1 - x0) * (y1 - y0)
@@ -294,76 +362,49 @@ class AerialViewer:
         classes = predict_image(self.model, self.device, image)
         classes = np.ma.masked_where(~image.any(0), classes)  # no imagery: transparent
 
+        cmap = class_colours()
         self.prediction_view.set_data(classes)
-        self.prediction_view.set_cmap(ListedColormap(COLOURS))
-        self.prediction_view.set_clim(-0.5, len(COLOURS) - 0.5)
+        self.prediction_view.set_cmap(cmap)
+        self.prediction_view.set_clim(-0.5, cmap.N - 0.5)
         self.prediction_view.set_extent(grid_extent(transform, classes.shape))
-        self.prediction_view.set_visible(True)
-        shares = class_shares(classes, len(COLOURS))
-        self.ax.legend(handles=[Patch(color=c, label=f"{name} ({share:.0%})")
-                                for c, name, share in zip(COLOURS, CLASS_NAMES, shares)],
-                       loc="upper right", title="Prediction", framealpha=0.8)
+        shares = class_shares(classes, cmap.N)
+        self.legend = self.ax.legend(handles=class_legend(shares), loc="upper right",
+                                     title="Prediction", framealpha=0.8)
+        self.show_detection(True)
         self.set_status(f"Detected on {area / 1e6:.2f} km²: {shares[1]:.0%} plantable")
         print(self.status)
 
     def export(self, _event=None):
-        """Save the visible area as a figure, in data/figures/ as PNG and PDF.
+        """Save the visible area as a figure for the poster, in data/figures/.
 
-        The aerial image is re-read for the figure at about EXPORT_PIXELS
-        pixels wide. When a detection covers the view, the figure has a second
-        panel with the prediction on top of the image (at the opacity of the
-        slider) and a legend with the share of each class in the view. Both
-        panels have a scale bar; there is no title, the poster gives it.
+        The aerial image is re-read at about EXPORT_PIXELS pixels wide. The
+        detection is added (at the opacity of the slider) when it is shown and
+        covers the whole view.
         """
-        from show_predictions import COLOURS
-        from train import CLASS_NAMES
-
-        x0, y0, x1, y1 = self.view_bounds()
+        view = x0, y0, x1, y1 = self.view_bounds()
         if x1 <= x0 or y1 <= y0:
             self.set_status("Export: no imagery in view")
             return
         res = max(self.native_res, (x1 - x0) / EXPORT_PIXELS)
         if res >= PREVIEW_RES:
-            image, _, extent = self.from_previews(x0, y0, x1, y1, res)
+            image, extent = self.from_previews(*view, res)
         else:
-            data, transform = self.read_tiles(x0, y0, x1, y1, res, Resampling.average)
-            image, extent = np.moveaxis(data, 0, -1), grid_extent(transform, data.shape[1:])
+            image, extent = self.from_tiles(*view, res, Resampling.average)
         # No imagery (black) is transparent rather than black on the poster.
         image = np.dstack([image, np.where(image.any(-1), 255, 0).astype(np.uint8)])
-        classes = None
-        if self.prediction_view.get_visible():
-            classes = self.prediction_view.get_array()
-            left, right, bottom, top = self.prediction_view.get_extent()
-            covers = left <= x0 and right >= x1 and bottom <= y0 and top >= y1
-            classes = classes if covers else None
 
-        panels = 1 if classes is None else 2
-        with plt.rc_context({"font.size": 14}):
-            fig, axes = plt.subplots(1, panels, squeeze=False, layout="constrained",
-                                     figsize=(7 * panels, 7 * (y1 - y0) / (x1 - x0) + 0.8))
-            for ax in axes[0]:
-                ax.imshow(image, extent=extent, interpolation="antialiased")
-                ax.set_xlim(x0, x1)
-                ax.set_ylim(y0, y1)
-                ax.set_axis_off()
-                add_scale_bar(ax)
-            if classes is not None:
-                axes[0, 1].imshow(classes, extent=self.prediction_view.get_extent(),
-                                  cmap=ListedColormap(COLOURS), vmin=-0.5,
-                                  vmax=len(COLOURS) - 0.5, interpolation="nearest",
-                                  alpha=self.prediction_slider.val)
-                in_view = view_window(classes, self.prediction_view.get_extent(), x0, y0, x1, y1)
-                shares = class_shares(in_view, len(COLOURS))
-                fig.legend(handles=[Patch(color=c, label=f"{name} ({share:.0%})")
-                                    for c, name, share in zip(COLOURS, CLASS_NAMES, shares)],
-                           loc="outside lower center", ncol=len(COLOURS), frameon=False)
-            FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-            name = f"view_{x0:.0f}_{y0:.0f}_{(x1 - x0) / 1000:.1f}km"
-            for suffix in (".png", ".pdf"):
-                fig.savefig(FIGURES_DIR / f"{name}{suffix}", dpi=EXPORT_DPI,
-                            bbox_inches="tight", pad_inches=0.05, transparent=True)
-            plt.close(fig)
-        self.set_status(f"Exported {FIGURES_DIR / name}.png and .pdf")
+        classes = classes_extent = None
+        if self.prediction_view.get_visible():
+            left, right, bottom, top = self.prediction_view.get_extent()
+            if left <= x0 and right >= x1 and bottom <= y0 and top >= y1:
+                classes = self.prediction_view.get_array()
+                classes_extent = (left, right, bottom, top)
+
+        FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+        path = FIGURES_DIR / f"view_{x0:.0f}_{y0:.0f}_{(x1 - x0) / 1000:.1f}km"
+        save_figure(path, view, image, extent, classes, classes_extent,
+                    self.prediction_slider.val)
+        self.set_status(f"Exported {path}.png and .pdf")
         print(self.status)
 
     def set_status(self, text):
@@ -371,10 +412,8 @@ class AerialViewer:
         self.update_title()
         self.fig.canvas.draw_idle()
 
-    def update_title(self, source=None):
-        if source is not None:
-            self.source = source
-        self.ax.set_title(f"{len(self.bounds)} aerial tiles + canopy — {self.source}"
+    def update_title(self):
+        self.ax.set_title(f"{len(self.bounds)} aerial tiles — {self.source}"
                           + (f"\n{self.status}" if self.status else ""))
 
     def render(self):
@@ -383,22 +422,19 @@ class AerialViewer:
         res = (x1 - x0) / max(self.ax.bbox.width, 1)  # metres per screen pixel
         # Previews are still sharp enough up to 2x enlargement.
         if res >= PREVIEW_RES / 2:
-            image, canopy, extent = self.from_previews(x0, y0, x1, y1, res)
+            image, extent = self.from_previews(x0, y0, x1, y1, res)
             source = "previews"
         else:
-            image, canopy, extent = self.from_tiles(x0, y0, x1, y1, max(res, self.native_res))
+            image, extent = self.from_tiles(x0, y0, x1, y1, max(res, self.native_res))
             source = "full-resolution files"
-        if image is not None:
-            # Only show the canopy where there is aerial imagery (NoData is black).
-            canopy = np.where(image.any(axis=-1), canopy, 0)
-        for artist, data in ((self.view, image), (self.canopy_view, canopy)):
-            if data is None:
-                artist.set_visible(False)
-                continue
-            artist.set_data(np.ma.masked_equal(data, 0) if artist is self.canopy_view else data)
-            artist.set_extent(extent)
-            artist.set_visible(True)
-        self.update_title(f"{res:.2f} m/screen pixel, from {source}")
+        if image is None:
+            self.view.set_visible(False)
+        else:
+            self.view.set_data(image)
+            self.view.set_extent(extent)
+            self.view.set_visible(True)
+        self.source = f"{res:.2f} m/screen pixel, from {source}"
+        self.update_title()
         self.fig.canvas.draw_idle()
 
     def show(self):
