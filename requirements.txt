@@ -11,3 +11,7 @@ segmentation-models-pytorch
 shapely
 torch
 torchvision
+pandas
+pyarrow
+scipy
+statsmodels
