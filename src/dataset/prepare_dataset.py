@@ -1,6 +1,6 @@
 """Build the training dataset: aerial images and land cover labels on the same grid.
 
-Usage: python src/prepare_dataset.py
+Usage: python src/dataset/prepare_dataset.py
 
 For every aerial tile in data/aerial_imagery/, writes to data/dataset/:
     images/<tile>.tif  RGB image resampled to RESOLUTION (average)
@@ -11,7 +11,10 @@ keep their CRS and no huge merged raster is needed. Pixels without imagery or
 without land cover are labelled IGNORE. Tiles already on disk are skipped, so
 the script can be re-run at any time and picks up where it left off.
 """
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import numpy as np
 import rasterio
@@ -20,24 +23,10 @@ from rasterio.transform import from_origin
 from rasterio.warp import reproject
 from rasterio.windows import from_bounds
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-AERIAL_DIR = DATA_DIR / "aerial_imagery"
-LAND_COVER_PATH = DATA_DIR / "land_cover" / "cmquebec_couverturesol_v2_2021.tif"
-DATASET_DIR = DATA_DIR / "dataset"
+from common import (AERIAL_DIR, CLASS_NAMES, CLASSES, DATASET_DIR, IGNORE, LAND_COVER_PATH,
+                    RESOLUTION)
 
-# Pixel size in metres. Coarser than the 12 cm source so that the model can
-# also run on other imagery (often 20 cm), and the dataset stays small.
-RESOLUTION = 0.5
-
-# Training classes, as {class: CMQuébec land cover codes} (see download_land_cover.py).
-CLASSES = {
-    0: [3, 15],              # tree: tree, hedge
-    1: [8, 12],              # plantable: mineral surface, low vegetation
-    2: [1, 4, 5, 7, 11],     # not plantable: building, vehicle, objects, pool, impervious
-    3: [6],                  # water
-}
-IGNORE = 255  # no imagery, no land cover, or unknown code
-
+# Land cover code -> training class (CLASSES, in common.py).
 LOOKUP = np.full(256, IGNORE, dtype=np.uint8)
 for cls, codes in CLASSES.items():
     LOOKUP[codes] = cls
@@ -116,7 +105,7 @@ def prepare_dataset(dest=DATASET_DIR):
                 counts += np.bincount(labels.read(1).ravel(), minlength=256)
     total = counts.sum()
     print(f"Label share over {len(paths)} tiles:")
-    for cls, name in zip(CLASSES, ["tree", "plantable", "not plantable", "water"]):
+    for cls, name in zip(CLASSES, CLASS_NAMES):
         print(f"  {name:14} {counts[cls] / total:6.1%}")
     print(f"  {'ignored':14} {counts[IGNORE] / total:6.1%}")
 

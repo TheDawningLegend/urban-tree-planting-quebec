@@ -1,6 +1,6 @@
 """Evaluate the trained model on aerial imagery from another flight.
 
-Usage: python src/evaluate_other_imagery.py
+Usage: python src/model/evaluate_other_imagery.py
 
 Downloads a few tiles of the 2025 IEQM imagery (20 cm, another camera, year
 and season than the 2021 imagery used for training) into
@@ -10,6 +10,11 @@ are also scored with the 2021 imagery: the difference shows how much worse
 the model does on new imagery. Part of it comes from real changes between
 2021 and 2025 (construction, growing trees), so it overestimates the loss.
 """
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
+
 import numpy as np
 import rasterio
 import requests
@@ -18,14 +23,13 @@ from rasterio.warp import transform_geom
 from rasterio.windows import from_bounds
 from shapely.geometry import box, mapping, shape
 
-from download_imagery import city_boundary, city_tiles
-from download_land_cover import download
-from evaluate import report
-from predict import load_model, predict_image
-from prepare_dataset import CLASSES, DATASET_DIR, IGNORE
-from train import tiles
+from common import CLASSES, DATA_DIR, DATASET_DIR, IGNORE, tiles
+from download.imagery import city_boundary, city_tiles
+from download.land_cover import download
+from model.evaluate import report
+from model.predict import load_model, predict_image
 
-OTHER_DIR = DATASET_DIR.parent / "other_imagery"
+OTHER_DIR = DATA_DIR / "other_imagery"
 PROJECT = "2025_IEQM_ImageAeroportée_20cm"
 # 3 km tiles that contain test tiles, chosen for a mix of dense city,
 # suburbs, forest and river (about 0.86 GB each).

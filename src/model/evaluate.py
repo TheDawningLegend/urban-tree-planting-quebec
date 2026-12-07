@@ -1,6 +1,6 @@
 """Evaluate the trained model on whole tiles of a split of the dataset.
 
-Usage: python src/evaluate.py [test|val|train]   (default: test)
+Usage: python src/model/evaluate.py [test|val|train]   (default: test)
 
 Predicts every tile of the split and reports, for each class, the IoU, the
 precision (share of the pixels predicted as the class that are right) and the
@@ -9,13 +9,15 @@ matrix. The test tiles are never used during training, so their scores show
 how the model does on new areas.
 """
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import numpy as np
 import rasterio
 
-from predict import load_model, predict_image
-from prepare_dataset import CLASSES, DATASET_DIR, IGNORE
-from train import CLASS_NAMES, tiles
+from common import CLASS_NAMES, CLASSES, DATASET_DIR, IGNORE, tiles
+from model.predict import load_model, predict_image
 
 
 def confusion_matrix(names, model, device):

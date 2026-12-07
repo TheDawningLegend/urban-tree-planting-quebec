@@ -1,6 +1,6 @@
 """Download the CMQuébec AI land cover raster into data/land_cover/.
 
-Usage: python src/download_land_cover.py
+Usage: python src/download/land_cover.py
 
 The raster (12 cm, whole Communauté métropolitaine de Québec) is published on
 Données Québec under CC-BY-NC-SA 4.0 and is used as training labels. Pixel
@@ -15,11 +15,14 @@ off after an interruption.
 """
 import shutil
 import zipfile
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import requests
 
-LAND_COVER_DIR = Path(__file__).resolve().parent.parent / "data" / "land_cover"
+from common import LAND_COVER_DIR
 
 # 2021 matches the aerial imagery. A 2024 version is also published
 # (cmquebec_couverturesol_v2_2024.zip).

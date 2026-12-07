@@ -1,0 +1,103 @@
+"""Paths, classes and helpers shared by the scripts.
+
+Only numpy is imported at the top, so that the map viewer starts quickly;
+torch is imported inside the functions that need it.
+"""
+import hashlib
+from pathlib import Path
+
+import numpy as np
+
+DATA_DIR = Path(__file__).resolve().parent.parent / "data"
+AERIAL_DIR = DATA_DIR / "aerial_imagery"
+LAND_COVER_DIR = DATA_DIR / "land_cover"
+LAND_COVER_PATH = LAND_COVER_DIR / "cmquebec_couverturesol_v2_2021.tif"
+DATASET_DIR = DATA_DIR / "dataset"
+MODELS_DIR = DATA_DIR / "models"
+
+# Pixel size in metres. Coarser than the 12 cm source so that the model can
+# also run on other imagery (often 20 cm), and the dataset stays small.
+RESOLUTION = 0.5
+
+# Training classes, as {class: CMQuébec land cover codes} (see download/land_cover.py).
+CLASSES = {
+    0: [3, 15],              # tree: tree, hedge
+    1: [8, 12],              # plantable: mineral surface, low vegetation
+    2: [1, 4, 5, 7, 11],     # not plantable: building, vehicle, objects, pool, impervious
+    3: [6],                  # water
+}
+CLASS_NAMES = ["tree", "plantable", "not plantable", "water"]
+# Not plantable is gray rather than red, which colour-blind readers can't tell
+# from the tree green.
+COLOURS = ["#1a9641", "#fdd835", "#5c5c5c", "#2b83ba"]
+IGNORE = 255  # no imagery, no land cover, or unknown code
+
+BLOCK_KM = 2             # tiles are split into train/val/test by blocks of this size
+SPLIT = {"val": 0.15, "test": 0.15}  # rest is train
+
+# ImageNet statistics, expected by the pretrained encoder.
+MEAN = np.array([0.485, 0.456, 0.406], dtype=np.float32).reshape(3, 1, 1)
+STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
+
+# Mean and standard deviation of the red, green and blue of the 2021 training
+# imagery, which every image is matched to (see match_colours).
+REFERENCE = {"mean": np.array([112.8, 110.8, 89.5]), "std": np.array([56.2, 49.3, 46.5])}
+
+
+def split_of(name):
+    """Return 'train', 'val' or 'test' for a tile named like 2021_CMQ_239-5185.tif.
+
+    Tiles are 1 km squares named by their km coordinates; all the tiles of a
+    BLOCK_KM block go to the same split, chosen by a hash so it never changes.
+    """
+    x, y = map(int, Path(name).stem.split("_")[-1].split("-"))
+    block = f"{x // BLOCK_KM}-{y // BLOCK_KM}"
+    value = int(hashlib.md5(block.encode()).hexdigest(), 16) % 1000 / 1000
+    if value < SPLIT["val"]:
+        return "val"
+    if value < SPLIT["val"] + SPLIT["test"]:
+        return "test"
+    return "train"
+
+
+def tiles(split):
+    """Names of the dataset tiles in `split` ('train', 'val' or 'test')."""
+    return [p.name for p in sorted((DATASET_DIR / "images").glob("*.tif"))
+            if split_of(p.name) == split]
+
+
+def colour_stats(image):
+    """Mean and standard deviation of each band over the non-black pixels of `image`."""
+    pixels = image[:, image.any(0)].astype(np.float32)
+    if pixels.shape[1] == 0:
+        return REFERENCE["mean"], REFERENCE["std"]
+    return pixels.mean(1), pixels.std(1) + 1e-6
+
+
+def match_colours(image, stats=None):
+    """Return `image` (uint8, bands first) with the colours of REFERENCE.
+
+    Each band is shifted and scaled so that its mean and standard deviation
+    become those of the training imagery, using `stats` (from colour_stats)
+    or those of the image itself. Imagery from another flight can be much
+    darker or bluer; this undoes most of it. Black (NoData) pixels stay black.
+    """
+    mean, std = colour_stats(image) if stats is None else stats
+    scale = (REFERENCE["std"] / std)[:, None, None]
+    out = (image - mean[:, None, None]) * scale + REFERENCE["mean"][:, None, None]
+    out = np.clip(out, 1, 255).astype(np.uint8)
+    out[:, ~image.any(0)] = 0
+    return out
+
+
+def to_tensor(image):
+    """Normalized float tensor of an RGB uint8 image (3, rows, cols), as the encoder expects."""
+    import torch
+    return torch.from_numpy(((image / np.float32(255) - MEAN) / STD).astype(np.float32))
+
+
+def create_model(pretrained=True):
+    """U-Net with a ResNet-18 encoder, ImageNet-pretrained if `pretrained`."""
+    import segmentation_models_pytorch as smp
+    return smp.Unet("resnet18", encoder_weights="imagenet" if pretrained else None,
+                    in_channels=3, classes=len(CLASSES))

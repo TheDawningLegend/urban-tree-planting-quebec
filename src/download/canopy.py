@@ -1,15 +1,18 @@
 """Download the INSPQ 2022 canopy GeoTIFF tiles into data/canopy_cover/.
 
-Usage: python src/download_canopy.py
+Usage: python src/download/canopy.py
 
 Only the tiles overlapping the aerial imagery downloaded by
-download_imagery.py are kept; the others are useless for the analysis. Tiles
+download/imagery.py are kept; the others are useless for the analysis. Tiles
 already on disk are skipped, so the script can be re-run at any time and picks
 up where it left off after an interruption.
 """
 import csv
 import io
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import rasterio
 import requests
@@ -17,9 +20,10 @@ from rasterio.warp import transform_geom
 from shapely.geometry import box, mapping, shape
 from shapely.ops import unary_union
 
-from download_imagery import city_boundary, city_tiles
+from common import DATA_DIR
+from download.imagery import city_boundary, city_tiles
 
-CANOPY_DIR = Path(__file__).resolve().parent.parent / "data" / "canopy_cover"
+CANOPY_DIR = DATA_DIR / "canopy_cover"
 
 # One GeoTIFF per 1:20 000 map sheet. This CSV (from the "Canopée des six RMR
 # du Québec" dataset on Données Québec) lists the download URL of every sheet

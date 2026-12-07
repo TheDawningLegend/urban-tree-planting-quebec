@@ -1,6 +1,6 @@
 """Download the aerial orthomosaic tiles covering the Ville de Québec.
 
-Usage: python src/download_imagery.py
+Usage: python src/download/imagery.py
 
 Tiles come from the Québec government imagery download portal
 (https://imagerie-telechargement.portailcartographique.gouv.qc.ca/), whose
@@ -9,13 +9,16 @@ limits are downloaded. Tiles already on disk are skipped, so the script can be
 re-run at any time and picks up where it left off after an interruption.
 """
 import shutil
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import requests
 from shapely.geometry import Polygon, shape
 from shapely.ops import unary_union
 
-IMAGERY_DIR = Path(__file__).resolve().parent.parent / "data" / "aerial_imagery"
+from common import AERIAL_DIR as IMAGERY_DIR
 
 # Imagery project to download (the PROJET field of the index). Other options
 # over Québec City include "2025_IEQM_ImageAeroportée_20cm" (86 tiles, ~74 GB)
