@@ -7,8 +7,6 @@ scroll to zoom. "Detect on visible area" runs the model on what is in view
 and shows the predicted classes on top; "Hide detection" hides or shows them
 again. "Export figure" saves the view to data/figures/ for the poster.
 """
-from pathlib import Path
-
 import matplotlib.pyplot as plt
 import numpy as np
 import rasterio
@@ -19,8 +17,7 @@ from matplotlib.widgets import Button, Slider
 from rasterio.enums import Resampling
 from rasterio.merge import merge
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-AERIAL_DIR = DATA_DIR / "aerial_imagery"
+from common import AERIAL_DIR, CLASS_NAMES, COLOURS, DATA_DIR, RESOLUTION
 # Small downsampled copies of the aerial tiles, so the whole mosaic can be
 # shown without decoding every full-resolution file each time.
 PREVIEW_DIR = DATA_DIR / "preview"
@@ -98,14 +95,11 @@ def view_window(array, extent, x0, y0, x1, y1):
 
 def class_colours():
     """Colour map of the predicted classes, one colour per class value."""
-    from show_predictions import COLOURS  # imports torch: only when needed
     return ListedColormap(COLOURS)
 
 
 def class_legend(shares):
     """Legend handles for the predicted classes, with the share of each in the label."""
-    from show_predictions import COLOURS
-    from train import CLASS_NAMES
     return [Patch(color=c, label=f"{name} ({share:.0%})")
             for c, name, share in zip(COLOURS, CLASS_NAMES, shares)]
 
@@ -340,8 +334,7 @@ class AerialViewer:
         They stay in place while panning, until the next detection.
         """
         # Imported here: torch is slow to load and not needed just to browse.
-        from predict import load_model, predict_image
-        from prepare_dataset import RESOLUTION
+        from model.predict import load_model, predict_image  # imports torch: only when needed
 
         x0, y0, x1, y1 = self.view_bounds()
         area = (x1 - x0) * (y1 - y0)

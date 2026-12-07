@@ -1,6 +1,6 @@
 """Show the model predictions next to the image and the labels.
 
-Usage: python src/show_predictions.py
+Usage: python src/model/show_predictions.py
 
 For a few validation tiles, shows an area of the image, its labels, the
 model prediction and the pixels where they disagree, then prints how the
@@ -8,6 +8,10 @@ wrong pixels are spread between the classes. Figures are also saved to
 data/predictions/.
 """
 import random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import matplotlib.pyplot as plt
 import numpy as np
@@ -15,16 +19,12 @@ import rasterio
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
 
-from predict import load_model, predict_image
-from prepare_dataset import CLASSES, DATASET_DIR, IGNORE
-from train import CLASS_NAMES, tiles
+from common import CLASS_NAMES, CLASSES, COLOURS, DATA_DIR, DATASET_DIR, IGNORE, tiles
+from model.predict import load_model, predict_image
 
-PREDICTIONS_DIR = DATASET_DIR.parent / "predictions"
+PREDICTIONS_DIR = DATA_DIR / "predictions"
 EXAMPLES = 6     # number of validation tiles shown
 AREA = 600       # side of the shown area in pixels (300 m at 0.5 m)
-# tree, plantable, not plantable, water. Not plantable is gray rather than red,
-# which colour-blind readers can't tell from the tree green.
-COLOURS = ["#1a9641", "#fdd835", "#5c5c5c", "#2b83ba"]
 
 
 def show_tile(name, model, device):

@@ -1,6 +1,6 @@
 """Measure how well the land cover labels line up with the aerial imagery.
 
-Usage: python src/check_alignment.py
+Usage: python src/dataset/check_alignment.py
 
 On a sample of aerial tiles, compares the greenness of the image with the
 vegetation of the land cover (read the same way as in prepare_dataset.py) at
@@ -9,13 +9,18 @@ are almost all vegetation or have almost none give no usable match and are
 left out.
 """
 import random
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import numpy as np
 import rasterio
 from rasterio.enums import Resampling
 from rasterio.windows import Window
 
-from prepare_dataset import AERIAL_DIR, IGNORE, LAND_COVER_PATH, labels_on_grid
+from common import AERIAL_DIR, IGNORE, LAND_COVER_PATH
+from dataset.prepare_dataset import labels_on_grid
 
 SAMPLE = 40         # number of tiles to check
 WINDOW = 2048       # size of the checked area at the centre of each tile, in pixels

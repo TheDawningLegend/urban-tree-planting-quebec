@@ -1,34 +1,34 @@
-"""Train the land cover segmentation model on the dataset built by prepare_dataset.py.
+"""Train the land cover segmentation model on the dataset built by dataset/prepare_dataset.py.
 
-Usage: python src/train.py
+Usage: python src/model/train.py
 
 A U-Net with an ImageNet-pretrained ResNet-18 encoder learns to predict the 4
 classes (tree, plantable, not plantable, water) from RGB only, so that it can
 later run on other imagery. To that end, every image has its colours matched
-to REFERENCE (see match_colours), here and in predict.py, and training adds
-strong colour, blur and noise changes. Tiles are split by 2 km blocks into train,
-validation and test sets, so that neighbouring (and thus similar) areas never
-end up on both sides. Each epoch trains on random patches with flips,
-rotations and colour changes, then reports the IoU of each class on fixed
-validation patches. The best model is saved to data/models/.
+to REFERENCE (see match_colours in common.py), here and in predict.py, and
+training adds strong colour, blur and noise changes. Tiles are split by 2 km
+blocks into train, validation and test sets, so that neighbouring (and thus
+similar) areas never end up on both sides. Each epoch trains on random
+patches with flips, rotations and colour changes, then reports the IoU of
+each class on fixed validation patches. The best model is saved to
+data/models/.
 """
-import hashlib
 import random
+import sys
 import time
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
+
 import numpy as np
 import rasterio
-import segmentation_models_pytorch as smp
 import torch
 import torchvision.transforms.functional as TF
 from rasterio.windows import Window
 from torch.utils.data import DataLoader, Dataset
 
-from prepare_dataset import CLASSES, DATASET_DIR, IGNORE
-
-MODELS_DIR = DATASET_DIR.parent / "models"
-CLASS_NAMES = ["tree", "plantable", "not plantable", "water"]
+from common import (CLASS_NAMES, CLASSES, DATASET_DIR, IGNORE, MEAN, MODELS_DIR, STD,
+                    colour_stats, create_model, match_colours, tiles, to_tensor)
 
 PATCH = 256              # patch side in pixels (128 m at 0.5 m)
 BATCH_SIZE = 8           # fits in the 2 GB of a GeForce MX150
@@ -37,61 +37,6 @@ PATCHES_PER_EPOCH = 4000
 VAL_PATCHES_PER_TILE = 8
 LEARNING_RATE = 1e-3
 WORKERS = 4
-BLOCK_KM = 2             # tiles are split into train/val/test by blocks of this size
-SPLIT = {"val": 0.15, "test": 0.15}  # rest is train
-
-# ImageNet statistics, expected by the pretrained encoder.
-MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
-STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
-
-# Mean and standard deviation of the red, green and blue of the 2021 training
-# imagery, which every image is matched to (see match_colours).
-REFERENCE = {"mean": np.array([112.8, 110.8, 89.5]), "std": np.array([56.2, 49.3, 46.5])}
-
-
-def split_of(name):
-    """Return 'train', 'val' or 'test' for a tile named like 2021_CMQ_239-5185.tif.
-
-    Tiles are 1 km squares named by their km coordinates; all the tiles of a
-    BLOCK_KM block go to the same split, chosen by a hash so it never changes.
-    """
-    x, y = map(int, Path(name).stem.split("_")[-1].split("-"))
-    block = f"{x // BLOCK_KM}-{y // BLOCK_KM}"
-    value = int(hashlib.md5(block.encode()).hexdigest(), 16) % 1000 / 1000
-    if value < SPLIT["val"]:
-        return "val"
-    if value < SPLIT["val"] + SPLIT["test"]:
-        return "test"
-    return "train"
-
-
-def tiles(split):
-    return [p.name for p in sorted((DATASET_DIR / "images").glob("*.tif"))
-            if split_of(p.name) == split]
-
-
-def colour_stats(image):
-    """Mean and standard deviation of each band over the non-black pixels of `image`."""
-    pixels = image[:, image.any(0)].astype(np.float32)
-    if pixels.shape[1] == 0:
-        return REFERENCE["mean"], REFERENCE["std"]
-    return pixels.mean(1), pixels.std(1) + 1e-6
-
-
-def match_colours(image, stats=None):
-    """Return `image` (uint8, bands first) with the colours of REFERENCE.
-
-    Each band is shifted and scaled so that its mean and standard deviation
-    become those of the training imagery, using `stats` (from colour_stats)
-    or those of the image itself. Imagery from another flight can be much
-    darker or bluer; this undoes most of it. Black (NoData) pixels stay black.
-    """
-    mean, std = colour_stats(image) if stats is None else stats
-    scale = (REFERENCE["std"] / std)[:, None, None]
-    out = (image - mean[:, None, None]) * scale + REFERENCE["mean"][:, None, None]
-    out = np.clip(out, 1, 255).astype(np.uint8)
-    out[:, ~image.any(0)] = 0
-    return out
 
 
 def tile_stats(name):
@@ -115,8 +60,7 @@ def read_patch(name, row, col, stats):
 
 
 def to_tensors(image, labels):
-    image = (torch.from_numpy(image).float() / 255 - MEAN) / STD
-    return image, torch.from_numpy(labels).long()
+    return to_tensor(image), torch.from_numpy(labels).long()
 
 
 class RandomPatches(Dataset):
@@ -152,7 +96,8 @@ def augment_colours(image, rng):
     match_colours; this keeps the model from relying on the exact look of the
     2021 flight.
     """
-    rgb = image * STD + MEAN
+    mean, std = torch.from_numpy(MEAN), torch.from_numpy(STD)
+    rgb = image * std + mean
     rgb = rgb * rng.uniform(0.6, 1.4)                                       # brightness
     rgb = (rgb - rgb.mean()) * rng.uniform(0.6, 1.4) + rgb.mean()           # contrast
     rgb = rgb * torch.from_numpy(rng.uniform(0.8, 1.2, 3)).float().view(3, 1, 1)  # colour cast
@@ -163,7 +108,7 @@ def augment_colours(image, rng):
         rgb = TF.gaussian_blur(rgb, kernel_size=7, sigma=float(rng.uniform(0.3, 1.5)))
     if rng.random() < 0.3:                                                  # noise
         rgb = rgb + torch.randn_like(rgb) * rng.uniform(0, 0.03)
-    return (rgb.clamp(0, 1) - MEAN) / STD
+    return (rgb.clamp(0, 1) - mean) / std
 
 
 class FixedPatches(Dataset):
@@ -186,11 +131,6 @@ class FixedPatches(Dataset):
     def __getitem__(self, index):
         name, row, col = self.patches[index]
         return to_tensors(*read_patch(name, row, col, self.stats[name]))
-
-
-def create_model(pretrained=True):
-    return smp.Unet("resnet18", encoder_weights="imagenet" if pretrained else None,
-                    in_channels=3, classes=len(CLASSES))
 
 
 @torch.no_grad()
