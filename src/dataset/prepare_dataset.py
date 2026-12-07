@@ -225,8 +225,10 @@ def own_grid(sources, crs):
     """{location: (crs, transform, shape)} of the 1 km squares inside the tiles `sources`."""
     grid = {}
     for b in sources.values():
-        for x in range(int(np.ceil(b.left / 1000)), int(b.right // 1000)):
-            for y in range(int(np.ceil(b.bottom / 1000)), int(b.top // 1000)):
+        # Bounds can be off by a few nanometres (e.g. 5360000.000000002).
+        left, bottom, right, top = (round(v / 1000, 3) for v in (b.left, b.bottom, b.right, b.top))
+        for x in range(int(np.ceil(left)), int(right // 1)):
+            for y in range(int(np.ceil(bottom)), int(top // 1)):
                 transform = from_origin(x * 1000, (y + 1) * 1000, RESOLUTION, RESOLUTION)
                 size = round(1000 / RESOLUTION)
                 grid[f"{x}-{y}"] = (crs, transform, (size, size))

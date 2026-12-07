@@ -113,7 +113,7 @@ def download_imagery(flight="2021_CMQ"):
     missing = [t for t in tiles if not path_of(t).exists()]
     needed_gb = sum(size_mb(t) for t in missing) / 1000
     free_gb = shutil.disk_usage(dest).free / 1e9
-    print(f"{project}: {len(tiles)} tiles intersect the city, {len(missing)} to download "
+    print(f"{project}: {len(tiles)} tiles to get, {len(missing)} to download "
           f"(~{needed_gb:.1f} GB, {free_gb:.1f} GB free)")
     if needed_gb > free_gb:
         raise SystemExit("Not enough disk space; free some space or choose another flight.")
