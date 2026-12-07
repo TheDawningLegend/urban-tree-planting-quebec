@@ -31,7 +31,12 @@ FLIGHTS = {
                  "locations": ["257-5363", "260-5363", "263-5363", "257-5366", "260-5366",
                                "263-5366", "248-5360", "251-5360", "248-5363", "251-5363",
                                "275-5354", "275-5357"]},
+    # A city never trained on ('held_out'): only used to test the model, on all its tiles.
+    "2023_SHE": {"project": "2023_Estrie_20cm", "dir": DATA_DIR / "aerial_imagery_sherbrooke",
+                 "canopy_rmr": "Sherbrooke", "area": (-72.0, 45.35, -71.8, 45.45),
+                 "locations": ["190-5025", "195-5025", "190-5030", "195-5030"], "held_out": True},
 }
+TRAIN_FLIGHTS = [f for f, info in FLIGHTS.items() if not info.get("held_out")]
 CANOPY_DIR = DATA_DIR / "canopy_cover"
 DATASET_DIR = DATA_DIR / "dataset"
 MODELS_DIR = DATA_DIR / "models"
@@ -96,13 +101,13 @@ def split_of(name):
 
 
 def tiles(split, flights=None):
-    """Names of the dataset tiles in `split` ('train', 'val' or 'test').
+    """Names of the dataset tiles in `split` ('train', 'val', 'test', or None for all).
 
     Every flight has its tiles on the same 1 km grid, so a location is in the
     same split for all of them. `flights` (keys of FLIGHTS) keeps only those.
     """
     return [p.name for p in sorted((DATASET_DIR / "images").glob("*.tif"))
-            if split_of(p.name) == split and (flights is None or flight_of(p.name) in flights)]
+            if split in (None, split_of(p.name)) and (flights is None or flight_of(p.name) in flights)]
 
 
 def colour_stats(image):

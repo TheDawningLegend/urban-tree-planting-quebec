@@ -38,6 +38,7 @@ from rasterio.windows import Window
 from torch.utils.data import DataLoader, Dataset
 
 from common import (CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MEAN, MODELS_DIR, NOT_TREE, STD,
+                    TRAIN_FLIGHTS,
                     colour_stats, create_model, match_colours, tiles, to_tensor)
 
 PATCH = 256              # patch side in pixels (128 m at 0.5 m)
@@ -205,7 +206,7 @@ def evaluate(model, loader, device):
     return (intersection / union.clamp(min=1)).cpu().numpy()
 
 
-def train(out, flights=tuple(FLIGHTS), encoder="resnet18", resolution_aug=False,
+def train(out, flights=tuple(TRAIN_FLIGHTS), encoder="resnet18", resolution_aug=False,
           epochs=EPOCHS):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     train_tiles = tiles("train", flights)
@@ -260,7 +261,7 @@ def train(out, flights=tuple(FLIGHTS), encoder="resnet18", resolution_aug=False,
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Train the land cover segmentation model.")
     parser.add_argument("--out", required=True, help="model file name in data/models/")
-    parser.add_argument("--flights", nargs="+", default=list(FLIGHTS), choices=list(FLIGHTS))
+    parser.add_argument("--flights", nargs="+", default=TRAIN_FLIGHTS, choices=TRAIN_FLIGHTS)
     parser.add_argument("--encoder", default="resnet18")
     parser.add_argument("--resolution-aug", action="store_true")
     parser.add_argument("--epochs", type=int, default=EPOCHS)

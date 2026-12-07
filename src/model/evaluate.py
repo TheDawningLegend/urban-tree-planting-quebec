@@ -95,10 +95,12 @@ def evaluate(split="test", model_file="best.pt", flights=tuple(FLIGHTS), tta=Fal
     model, device = load_model(MODELS_DIR / model_file)
     summary = {}
     for flight in flights:
-        names = tiles(split, [flight])
+        # A held-out flight was never trained on, so all its tiles are new.
+        held_out = FLIGHTS[flight].get("held_out")
+        names = tiles(None if held_out else split, [flight])
         if not names:
             continue
-        print(f"\n=== {model_file} on the {len(names)} {split} tiles of {flight}"
+        print(f"\n=== {model_file} on the {len(names)} {'held-out' if held_out else split} tiles of {flight}"
               f"{f' at {resolution} m' if resolution > RESOLUTION else ''}{' with TTA' if tta else ''} ===")
         confusion = confusion_matrix(names, model, device, tta, resolution)
         if "canopy_rmr" in FLIGHTS[flight]:
