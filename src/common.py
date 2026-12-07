@@ -12,6 +12,18 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 AERIAL_DIR = DATA_DIR / "aerial_imagery"
 LAND_COVER_DIR = DATA_DIR / "land_cover"
 LAND_COVER_PATH = LAND_COVER_DIR / "cmquebec_couverturesol_v2_2021.tif"
+
+# Aerial imagery flights used for training, by the prefix of their dataset
+# tiles: the imagery project (PROJET field of the government index), the folder
+# its tiles are downloaded to, the land cover year used as its labels and, if
+# needed, its offset from the land cover in metres (east, north; see
+# dataset/check_alignment.py and read_flight in dataset/prepare_dataset.py).
+FLIGHTS = {
+    "2021_CMQ": {"project": "2021_CMQ_12cm", "dir": AERIAL_DIR, "land_cover": 2021},
+    "2025_IEQM": {"project": "2025_IEQM_ImageAeroportée_20cm",
+                  "dir": DATA_DIR / "aerial_imagery_2025", "land_cover": 2024,
+                  "offset": (0, -0.4)},  # measured on 4 tiles: +0.005 mIoU against without
+}
 DATASET_DIR = DATA_DIR / "dataset"
 MODELS_DIR = DATA_DIR / "models"
 
@@ -22,10 +34,14 @@ RESOLUTION = 0.5
 # Training classes, as {class: CMQuébec land cover codes} (see download/land_cover.py).
 CLASSES = {
     0: [3, 15],              # tree: tree, hedge
-    1: [8, 12],              # plantable: mineral surface, low vegetation
+    1: [12],                 # plantable: low vegetation, plus bare soil (see MINERAL)
     2: [1, 4, 5, 7, 11],     # not plantable: building, vehicle, objects, pool, impervious
     3: [6],                  # water
 }
+# Land cover code of mineral surfaces (gravel, bare soil, rock). Mostly gravel
+# (parking lots, rail yards, infields), so not plantable, except bare soil
+# inside the OpenStreetMap soil areas of data/osm/ (see download/osm.py).
+MINERAL = 8
 CLASS_NAMES = ["tree", "plantable", "not plantable", "water"]
 # Not plantable is gray rather than red, which colour-blind readers can't tell
 # from the tree green.
@@ -44,6 +60,15 @@ STD = np.array([0.229, 0.224, 0.225], dtype=np.float32).reshape(3, 1, 1)
 REFERENCE = {"mean": np.array([112.8, 110.8, 89.5]), "std": np.array([56.2, 49.3, 46.5])}
 
 
+def land_cover_path(year):
+    return LAND_COVER_DIR / f"cmquebec_couverturesol_v2_{year}.tif"
+
+
+def flight_of(name):
+    """Flight (key of FLIGHTS) of a dataset tile named like 2025_IEQM_239-5185.tif."""
+    return Path(name).stem.rsplit("_", 1)[0]
+
+
 def split_of(name):
     """Return 'train', 'val' or 'test' for a tile named like 2021_CMQ_239-5185.tif.
 
@@ -60,10 +85,14 @@ def split_of(name):
     return "train"
 
 
-def tiles(split):
-    """Names of the dataset tiles in `split` ('train', 'val' or 'test')."""
+def tiles(split, flights=None):
+    """Names of the dataset tiles in `split` ('train', 'val' or 'test').
+
+    Every flight has its tiles on the same 1 km grid, so a location is in the
+    same split for all of them. `flights` (keys of FLIGHTS) keeps only those.
+    """
     return [p.name for p in sorted((DATASET_DIR / "images").glob("*.tif"))
-            if split_of(p.name) == split]
+            if split_of(p.name) == split and (flights is None or flight_of(p.name) in flights)]
 
 
 def colour_stats(image):

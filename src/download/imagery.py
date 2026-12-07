@@ -1,6 +1,6 @@
 """Download the aerial orthomosaic tiles covering the Ville de Québec.
 
-Usage: python src/download/imagery.py
+Usage: python src/download/imagery.py [flight]   (a key of FLIGHTS in common.py, default 2021_CMQ)
 
 Tiles come from the Québec government imagery download portal
 (https://imagerie-telechargement.portailcartographique.gouv.qc.ca/), whose
@@ -18,13 +18,13 @@ import requests
 from shapely.geometry import Polygon, shape
 from shapely.ops import unary_union
 
-from common import AERIAL_DIR as IMAGERY_DIR
+from common import FLIGHTS
 
-# Imagery project to download (the PROJET field of the index). Other options
-# over Québec City include "2025_IEQM_ImageAeroportée_20cm" (86 tiles, ~74 GB)
-# and "2020_Decennal_20cm". The default, 2021 CMQ at 12 cm, is the closest in
-# time to the 2022 canopy data (550 tiles, ~110 GB).
-PROJECT = "2021_CMQ_12cm"
+# Default imagery project (the PROJET field of the index): 2021 CMQ at 12 cm,
+# the closest in time to the 2022 canopy data (550 tiles, ~110 GB). The 2025
+# IEQM flight (20 cm, 86 tiles of 3 km, ~74 GB) is the other one in FLIGHTS;
+# 2015_Decennal_30cm (JPEG2000 only) also covers the city.
+PROJECT = FLIGHTS["2021_CMQ"]["project"]
 FORMAT = "GEOTIFF"  # most projects are also published as JPEG2000
 
 WFS_URL = ("https://servicesvecto3.mern.gouv.qc.ca/geoserver/"
@@ -85,11 +85,12 @@ def size_mb(tile):
     return float(tile["TAILLE_FICHIER"].split()[0].replace(",", "."))
 
 
-def download_imagery(dest=IMAGERY_DIR):
+def download_imagery(flight="2021_CMQ"):
+    project, dest = FLIGHTS[flight]["project"], FLIGHTS[flight]["dir"]
     session = requests.Session()
-    tiles = city_tiles(session, city_boundary(session))
+    tiles = city_tiles(session, city_boundary(session), project)
     if not tiles:
-        raise SystemExit(f"No {FORMAT} tiles of project {PROJECT!r} intersect the city.")
+        raise SystemExit(f"No {FORMAT} tiles of project {project!r} intersect the city.")
     dest.mkdir(parents=True, exist_ok=True)
 
     def path_of(tile):
@@ -98,10 +99,10 @@ def download_imagery(dest=IMAGERY_DIR):
     missing = [t for t in tiles if not path_of(t).exists()]
     needed_gb = sum(size_mb(t) for t in missing) / 1000
     free_gb = shutil.disk_usage(dest).free / 1e9
-    print(f"{PROJECT}: {len(tiles)} tiles intersect the city, {len(missing)} to download "
+    print(f"{project}: {len(tiles)} tiles intersect the city, {len(missing)} to download "
           f"(~{needed_gb:.1f} GB, {free_gb:.1f} GB free)")
     if needed_gb > free_gb:
-        raise SystemExit("Not enough disk space; free some space or choose another PROJECT.")
+        raise SystemExit("Not enough disk space; free some space or choose another flight.")
 
     for i, tile in enumerate(tiles, 1):
         path = path_of(tile)
@@ -122,4 +123,4 @@ def download_imagery(dest=IMAGERY_DIR):
 
 
 if __name__ == "__main__":
-    download_imagery()
+    download_imagery(*sys.argv[1:])
