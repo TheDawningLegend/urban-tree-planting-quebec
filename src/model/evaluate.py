@@ -1,13 +1,20 @@
 """Evaluate the trained model on whole tiles of a split of the dataset.
 
-Usage: python src/model/evaluate.py [test|val|train]   (default: test)
+Usage: python src/model/evaluate.py [--split test|val|train] [--model best.pt]
+                                    [--flights ...] [--tta] [--resolution 0.5]
 
 Predicts every tile of the split and reports, for each class, the IoU, the
 precision (share of the pixels predicted as the class that are right) and the
 recall (share of the pixels of the class that are found), plus the confusion
 matrix. The test tiles are never used during training, so their scores show
-how the model does on new areas.
+how the model does on new areas. Each flight is scored on its own.
+
+--resolution simulates imagery coarser than RESOLUTION: each image is
+averaged down to that pixel size, then interpolated back to RESOLUTION,
+as coarser imagery would be resampled before prediction. --tta averages
+the predictions of the 8 flips and rotations.
 """
+import argparse
 import sys
 from pathlib import Path
 
@@ -15,12 +22,25 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the sh
 
 import numpy as np
 import rasterio
+import torch
 
-from common import CLASS_NAMES, CLASSES, DATASET_DIR, IGNORE, tiles
+from common import CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MODELS_DIR, RESOLUTION, tiles
 from model.predict import load_model, predict_image
 
 
-def confusion_matrix(names, model, device):
+def coarser(image, resolution):
+    """`image` (RESOLUTION pixels) as if it came from imagery of `resolution` m resampled to RESOLUTION."""
+    if resolution <= RESOLUTION:
+        return image
+    rows, cols = image.shape[1:]
+    small = (round(rows * RESOLUTION / resolution), round(cols * RESOLUTION / resolution))
+    x = torch.from_numpy(image).float()[None]
+    x = torch.nn.functional.interpolate(x, size=small, mode="area")
+    x = torch.nn.functional.interpolate(x, size=(rows, cols), mode="bilinear", align_corners=False)
+    return x[0].round().clamp(0, 255).byte().numpy()
+
+
+def confusion_matrix(names, model, device, tta=False, resolution=RESOLUTION):
     """Confusion matrix (labels x predictions) in pixels over the given tiles."""
     n = len(CLASSES)
     confusion = np.zeros((n, n), dtype=np.int64)
@@ -29,8 +49,9 @@ def confusion_matrix(names, model, device):
             image = src.read()
         with rasterio.open(DATASET_DIR / "labels" / name) as src:
             labels = src.read(1)
-        predicted = predict_image(model, device, image)
-        valid = labels != IGNORE
+        image = coarser(image, resolution)
+        predicted = predict_image(model, device, image, tta)
+        valid = (labels != IGNORE) & image.any(0)
         confusion += np.bincount(labels[valid].astype(np.int64) * n + predicted[valid],
                                  minlength=n * n).reshape(n, n)
         print(f"\r[{i}/{len(names)}] {name}", end="", flush=True)
@@ -39,6 +60,7 @@ def confusion_matrix(names, model, device):
 
 
 def report(confusion):
+    """Print the scores of a confusion matrix; returns the IoU of each class."""
     hits = np.diag(confusion)
     iou = hits / (confusion.sum(0) + confusion.sum(1) - hits)
     precision, recall = hits / confusion.sum(0), hits / confusion.sum(1)
@@ -50,14 +72,30 @@ def report(confusion):
     print(" " * 15 + "".join(f"{name:>14}" for name in CLASS_NAMES))
     for name, row in zip(CLASS_NAMES, confusion):
         print(f"{name:>14} " + "".join(f"{v:13.1%} " for v in row / row.sum()))
+    return iou
 
 
-def evaluate(split="test"):
-    model, device = load_model()
-    names = tiles(split)
-    print(f"Evaluating on the {len(names)} {split} tiles")
-    report(confusion_matrix(names, model, device))
+def evaluate(split="test", model_file="best.pt", flights=tuple(FLIGHTS), tta=False,
+             resolution=RESOLUTION):
+    model, device = load_model(MODELS_DIR / model_file)
+    summary = {}
+    for flight in flights:
+        names = tiles(split, [flight])
+        if not names:
+            continue
+        print(f"\n=== {model_file} on the {len(names)} {split} tiles of {flight}"
+              f"{f' at {resolution} m' if resolution > RESOLUTION else ''}{' with TTA' if tta else ''} ===")
+        summary[flight] = report(confusion_matrix(names, model, device, tta, resolution))
+    print("\nmIoU: " + ", ".join(f"{f} {iou.mean():.3f}" for f, iou in summary.items()))
+    return summary
 
 
 if __name__ == "__main__":
-    evaluate(*sys.argv[1:])
+    parser = argparse.ArgumentParser(description="Evaluate a trained model on whole tiles.")
+    parser.add_argument("--split", default="test", choices=["test", "val", "train"])
+    parser.add_argument("--model", default="best.pt", help="model file name in data/models/")
+    parser.add_argument("--flights", nargs="+", default=list(FLIGHTS), choices=list(FLIGHTS))
+    parser.add_argument("--tta", action="store_true")
+    parser.add_argument("--resolution", type=float, default=RESOLUTION)
+    args = parser.parse_args()
+    evaluate(args.split, args.model, args.flights, args.tta, args.resolution)

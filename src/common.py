@@ -125,8 +125,8 @@ def to_tensor(image):
     return torch.from_numpy(((image / np.float32(255) - MEAN) / STD).astype(np.float32))
 
 
-def create_model(pretrained=True):
-    """U-Net with a ResNet-18 encoder, ImageNet-pretrained if `pretrained`."""
+def create_model(encoder="resnet18", pretrained=True):
+    """U-Net with the given encoder (ResNet-18 by default), ImageNet-pretrained if `pretrained`."""
     import segmentation_models_pytorch as smp
-    return smp.Unet("resnet18", encoder_weights="imagenet" if pretrained else None,
+    return smp.Unet(encoder, encoder_weights="imagenet" if pretrained else None,
                     in_channels=3, classes=len(CLASSES))
