@@ -235,6 +235,15 @@ def own_grid(sources, crs):
     return grid
 
 
+def flight_sources(flight):
+    """({path: bounds}, crs) of the image files (GeoTIFF or JPEG2000) of `flight`."""
+    sources, crs = {}, None
+    for path in sorted(p for p in FLIGHTS[flight]["dir"].glob("*") if p.suffix in (".tif", ".jp2")):
+        with rasterio.open(path) as src:
+            sources[path], crs = src.bounds, src.crs
+    return sources, crs
+
+
 def flight_tiles(flight, grid):
     """Yield (name, grid, read_image) for every tile of `flight`."""
     if flight == GRID_FLIGHT:
@@ -245,12 +254,10 @@ def flight_tiles(flight, grid):
                     return src.read([1, 2, 3], out_shape=(3, *shape), resampling=Resampling.average)
             yield path.name, grid[path.stem.split("_")[-1]], read_image
         return
-    sources, crs = {}, None
-    for path in sorted(FLIGHTS[flight]["dir"].glob("*.tif")):
-        with rasterio.open(path) as src:
-            sources[path], crs = src.bounds, src.crs
+    sources, crs = flight_sources(flight)
     if "canopy_rmr" in FLIGHTS[flight]:
-        grid = own_grid(sources, crs)
+        # A flight can be cut on the squares of another one, to compare them.
+        grid = own_grid(*flight_sources(FLIGHTS[flight].get("grid_of", flight)))
     for location, (crs, transform, shape) in grid.items():
         left, top = transform.c, transform.f
         bounds = (left, top - shape[0] * RESOLUTION, left + shape[1] * RESOLUTION, top)

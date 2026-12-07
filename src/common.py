@@ -31,10 +31,16 @@ FLIGHTS = {
                  "locations": ["257-5363", "260-5363", "263-5363", "257-5366", "260-5366",
                                "263-5366", "248-5360", "251-5360", "248-5363", "251-5363",
                                "275-5354", "275-5357"]},
-    # A city never trained on ('held_out'): only used to test the model, on all its tiles.
+    # A city never trained on ('held_out'): only used to test the model, on all
+    # its tiles. The 2023 flight is leaf-off (28 April); the 2018 one is summer
+    # (July) but only published as JPEG2000, and is cut on the 2023 squares.
     "2023_SHE": {"project": "2023_Estrie_20cm", "dir": DATA_DIR / "aerial_imagery_sherbrooke",
                  "canopy_rmr": "Sherbrooke", "area": (-72.0, 45.35, -71.8, 45.45),
                  "locations": ["190-5025", "195-5025", "190-5030", "195-5030"], "held_out": True},
+    "2018_SHE": {"project": "2018_Decennal_20cm", "format": "JPEG2000",
+                 "dir": DATA_DIR / "aerial_imagery_sherbrooke_2018", "canopy_rmr": "Sherbrooke",
+                 "area": (-72.0, 45.35, -71.8, 45.45), "locations": ["21E05_NO"],
+                 "grid_of": "2023_SHE", "held_out": True},
 }
 TRAIN_FLIGHTS = [f for f, info in FLIGHTS.items() if not info.get("held_out")]
 CANOPY_DIR = DATA_DIR / "canopy_cover"

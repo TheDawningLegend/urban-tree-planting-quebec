@@ -89,13 +89,14 @@ def flight_tiles(session, flight):
     """Index properties of the tiles of `flight` (a key of FLIGHTS) to download.
 
     Tiles intersecting the city, or the flight's 'area' (lon/lat bounds) and
-    'locations' ('x-y' of the tile names) when it has them.
+    'locations' (the tile names without MOS_yy_ and the resolution and zone) when it has them.
     """
     info = FLIGHTS[flight]
     area = box(*info["area"]) if "area" in info else city_boundary(session)
-    tiles = city_tiles(session, area, info["project"])
+    tiles = city_tiles(session, area, info["project"], info.get("format", FORMAT))
     if "locations" in info:
-        tiles = [t for t in tiles if t["NOM_FICHIER"].split("_")[2] in info["locations"]]
+        # MOS_20_248-5360_20CM_F07 -> 248-5360, MOS_18_21E05_NO_20CM_F07 -> 21E05_NO
+        tiles = [t for t in tiles if "_".join(t["NOM_FICHIER"].split("_")[2:-2]) in info["locations"]]
     return tiles
 
 
