@@ -11,7 +11,9 @@ tiles) are cut on that same grid, so a location has the same name, and thus
 the same train/val/test split, in every flight; tiles they cover by less than
 MIN_COVER are left out. Each flight is labelled with the land cover of its
 year (FLIGHTS). Mineral surfaces are not plantable, except inside the
-OpenStreetMap soil areas (MINERAL in common.py).
+OpenStreetMap soil areas (MINERAL in common.py). Flights outside the land
+cover (with a 'canopy_rmr') are cut into the 1 km squares of their own tiles
+and labelled with the INSPQ canopy: tree, or NOT_TREE.
 
 The labels are reprojected onto each tile's own grid, so the images keep
 their CRS and no huge merged raster is needed. Pixels without imagery or
@@ -32,8 +34,8 @@ from rasterio.transform import from_origin
 from rasterio.warp import reproject, transform_geom
 from rasterio.windows import from_bounds
 
-from common import (CLASS_NAMES, CLASSES, DATA_DIR, DATASET_DIR, FLIGHTS, IGNORE, MINERAL,
-                    RESOLUTION, land_cover_path)
+from common import (CANOPY_DIR, CLASS_NAMES, CLASSES, DATA_DIR, DATASET_DIR, FLIGHTS, IGNORE,
+                    MINERAL, NOT_TREE, RESOLUTION, land_cover_path)
 
 OSM_DIR = DATA_DIR / "osm"
 GRID_FLIGHT = "2021_CMQ"  # flight whose tiles define the 1 km grid
@@ -105,6 +107,41 @@ def split_minerals(labels, osm, crs, transform):
     return labels
 
 
+class CanopyLabels:
+    """Tree / NOT_TREE labels from the INSPQ canopy sheets in data/canopy_cover/.
+
+    The sheets hold the canopy height in metres at 1 m, 0 where there is no
+    tree (also their NoData value). A pixel is a tree if the sheet has a
+    height there, otherwise NOT_TREE.
+    """
+
+    def __init__(self):
+        self.sheets = {}
+        for path in sorted(CANOPY_DIR.glob("*.tif")):
+            with rasterio.open(path) as src:
+                self.sheets[path] = (src.crs, src.bounds)
+
+    def __call__(self, crs, transform, shape):
+        left, top = transform.c, transform.f
+        right, bottom = left + shape[1] * transform.a, top + shape[0] * transform.e
+        height = np.zeros(shape, dtype=np.uint8)
+        for path, (sheet_crs, b) in self.sheets.items():
+            footprint = transform_geom(crs, sheet_crs, mapping_box(left, bottom, right, top))
+            xs, ys = zip(*footprint["coordinates"][0])
+            if min(xs) > b.right or max(xs) < b.left or min(ys) > b.top or max(ys) < b.bottom:
+                continue
+            with rasterio.open(path) as src:
+                reproject(rasterio.band(src, 1), height, dst_transform=transform, dst_crs=crs,
+                          src_nodata=0, dst_nodata=0, init_dest_nodata=False,
+                          resampling=Resampling.nearest)
+        return np.where(height > 0, 0, NOT_TREE).astype(np.uint8)
+
+
+def mapping_box(left, bottom, right, top):
+    return {"type": "Polygon", "coordinates": [[(left, bottom), (right, bottom), (right, top),
+                                                 (left, top), (left, bottom)]]}
+
+
 def write(path, data, profile):
     """Write `data` (bands, rows, cols) to `path`, renaming it only once complete."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -144,11 +181,12 @@ def read_flight(sources, bounds, shape, offset=None):
     return image
 
 
-def prepare_tile(name, grid, read_image, land_cover, osm, dest=DATASET_DIR):
+def prepare_tile(name, grid, read_image, make_labels, dest=DATASET_DIR):
     """Write the image and labels of tile `name` on `grid` (crs, transform, shape).
 
     `read_image()` returns the RGB image on the grid, or None if the flight
-    covers too little of it. Returns 'done', 'already done' or 'not covered'.
+    covers too little of it; `make_labels(crs, transform, shape)` the labels.
+    Returns 'done', 'already done' or 'not covered'.
     """
     image_path = dest / "images" / name
     label_path = dest / "labels" / name
@@ -168,8 +206,7 @@ def prepare_tile(name, grid, read_image, land_cover, osm, dest=DATASET_DIR):
     if not image_path.exists():
         write(image_path, image, dict(profile, count=3, nodata=0, photometric="RGB"))
 
-    labels = labels_on_grid(land_cover, crs, transform, shape)
-    labels = split_minerals(labels, osm, crs, transform)
+    labels = make_labels(crs, transform, shape)
     labels[(image == 0).all(axis=0)] = IGNORE  # aerial NoData is black
     write(label_path, labels[np.newaxis], dict(profile, count=1, nodata=IGNORE))
     return "done"
@@ -184,6 +221,18 @@ def grid_tiles():
     return grid
 
 
+def own_grid(sources, crs):
+    """{location: (crs, transform, shape)} of the 1 km squares inside the tiles `sources`."""
+    grid = {}
+    for b in sources.values():
+        for x in range(int(np.ceil(b.left / 1000)), int(b.right // 1000)):
+            for y in range(int(np.ceil(b.bottom / 1000)), int(b.top // 1000)):
+                transform = from_origin(x * 1000, (y + 1) * 1000, RESOLUTION, RESOLUTION)
+                size = round(1000 / RESOLUTION)
+                grid[f"{x}-{y}"] = (crs, transform, (size, size))
+    return grid
+
+
 def flight_tiles(flight, grid):
     """Yield (name, grid, read_image) for every tile of `flight`."""
     if flight == GRID_FLIGHT:
@@ -194,10 +243,12 @@ def flight_tiles(flight, grid):
                     return src.read([1, 2, 3], out_shape=(3, *shape), resampling=Resampling.average)
             yield path.name, grid[path.stem.split("_")[-1]], read_image
         return
-    sources = {}
+    sources, crs = {}, None
     for path in sorted(FLIGHTS[flight]["dir"].glob("*.tif")):
         with rasterio.open(path) as src:
-            sources[path] = src.bounds
+            sources[path], crs = src.bounds, src.crs
+    if "canopy_rmr" in FLIGHTS[flight]:
+        grid = own_grid(sources, crs)
     for location, (crs, transform, shape) in grid.items():
         left, top = transform.c, transform.f
         bounds = (left, top - shape[0] * RESOLUTION, left + shape[1] * RESOLUTION, top)
@@ -219,17 +270,27 @@ def prepare_dataset(flights=tuple(FLIGHTS), dest=DATASET_DIR):
     for flight in flights:
         counts = np.zeros(256, dtype=np.int64)
         tiles = list(flight_tiles(flight, grid))
-        with rasterio.open(land_cover_path(FLIGHTS[flight]["land_cover"])) as land_cover:
-            for i, (name, tile, read_image) in enumerate(tiles, 1):
-                status = prepare_tile(name, tile, read_image, land_cover, osm, dest)
-                print(f"[{flight} {i}/{len(tiles)}] {name}: {status}")
-                if status != "not covered":
-                    with rasterio.open(dest / "labels" / name) as labels:
-                        counts += np.bincount(labels.read(1).ravel(), minlength=256)
+        if "canopy_rmr" in FLIGHTS[flight]:
+            land_cover, make_labels = None, CanopyLabels()
+        else:
+            land_cover = rasterio.open(land_cover_path(FLIGHTS[flight]["land_cover"]))
+
+            def make_labels(crs, transform, shape):
+                labels = labels_on_grid(land_cover, crs, transform, shape)
+                return split_minerals(labels, osm, crs, transform)
+        for i, (name, tile, read_image) in enumerate(tiles, 1):
+            status = prepare_tile(name, tile, read_image, make_labels, dest)
+            print(f"[{flight} {i}/{len(tiles)}] {name}: {status}")
+            if status != "not covered":
+                with rasterio.open(dest / "labels" / name) as labels:
+                    counts += np.bincount(labels.read(1).ravel(), minlength=256)
+        if land_cover is not None:
+            land_cover.close()
         total = max(counts.sum(), 1)
         print(f"{flight}: label share")
         for cls, name in zip(CLASSES, CLASS_NAMES):
             print(f"  {name:14} {counts[cls] / total:6.1%}")
+        print(f"  {'not tree':14} {counts[NOT_TREE] / total:6.1%}")
         print(f"  {'ignored':14} {counts[IGNORE] / total:6.1%}")
 
 

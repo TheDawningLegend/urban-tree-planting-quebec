@@ -15,6 +15,10 @@ each class on fixed validation patches of each flight. The model with the
 best mean of the flights' mIoU is saved to data/models/NAME.pt, with the
 name of its encoder.
 
+Flights labelled with the canopy only say tree or NOT_TREE: there the loss
+only asks for a low tree probability (partial_loss), and validation only
+scores the tree class; they are left out of the model selection.
+
 --resolution-aug also blurs half of the patches as if they came from coarser
 imagery (0.5 to 1.5 m) resampled to RESOLUTION, as predict.py is given.
 """
@@ -33,7 +37,7 @@ import torchvision.transforms.functional as TF
 from rasterio.windows import Window
 from torch.utils.data import DataLoader, Dataset
 
-from common import (CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MEAN, MODELS_DIR, STD,
+from common import (CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MEAN, MODELS_DIR, NOT_TREE, STD,
                     colour_stats, create_model, match_colours, tiles, to_tensor)
 
 PATCH = 256              # patch side in pixels (128 m at 0.5 m)
@@ -156,6 +160,34 @@ class FixedPatches(Dataset):
         return to_tensors(*read_patch(name, row, col, self.stats[name]))
 
 
+def partial_loss(logits, labels):
+    """Cross-entropy, where NOT_TREE pixels only count the probability of not being a tree.
+
+    For them the loss is -log(1 - p(tree)): any of the other classes is right.
+    """
+    known = labels.masked_fill(labels == NOT_TREE, IGNORE)
+    loss = torch.nn.functional.cross_entropy(logits, known, ignore_index=IGNORE, reduction="sum")
+    not_tree = labels == NOT_TREE
+    if not_tree.any():
+        log_not_tree = logits[:, 1:].logsumexp(1) - logits.logsumexp(1)
+        loss = loss - log_not_tree[not_tree].sum()
+    return loss / (labels != IGNORE).sum().clamp(min=1)
+
+
+@torch.no_grad()
+def tree_iou(model, loader, device):
+    """IoU of the tree class over the patches of `loader`, for tree / NOT_TREE labels."""
+    model.eval()
+    hits = union = 0
+    for image, labels in loader:
+        image, labels = image.to(device), labels.to(device)
+        predicted = model(image).argmax(1) == 0
+        valid, tree = labels != IGNORE, labels == 0
+        hits += (predicted & tree & valid).sum().item()
+        union += ((predicted | tree) & valid).sum().item()
+    return np.array([hits / max(union, 1)])
+
+
 @torch.no_grad()
 def evaluate(model, loader, device):
     """Return the IoU of each class over all the patches of `loader`."""
@@ -193,7 +225,6 @@ def train(out, flights=tuple(FLIGHTS), encoder="resnet18", resolution_aug=False,
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
         optimizer, max_lr=LEARNING_RATE, total_steps=epochs * len(train_loader))
-    loss_fn = torch.nn.CrossEntropyLoss(ignore_index=IGNORE)
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     best = -1
@@ -202,17 +233,22 @@ def train(out, flights=tuple(FLIGHTS), encoder="resnet18", resolution_aug=False,
         start, total = time.time(), 0.0
         for image, labels in train_loader:
             image, labels = image.to(device), labels.to(device)
-            loss = loss_fn(model(image), labels)
+            loss = partial_loss(model(image), labels)
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
             scheduler.step()
             total += loss.item()
-        ious = {flight: evaluate(model, loader, device) for flight, loader in val_loaders.items()}
-        score = np.mean([iou.mean() for iou in ious.values()])
+        ious = {flight: (tree_iou if "canopy_rmr" in FLIGHTS[flight] else evaluate)(model, loader, device)
+                for flight, loader in val_loaders.items()}
+        score = np.mean([iou.mean() for flight, iou in ious.items()
+                         if "canopy_rmr" not in FLIGHTS[flight]])
         print(f"Epoch {epoch}/{epochs}: loss {total / len(train_loader):.3f}, "
               f"val mIoU {score:.3f}, {time.time() - start:.0f} s")
         for flight, iou in ious.items():
+            if "canopy_rmr" in FLIGHTS[flight]:
+                print(f"  {flight}: tree IoU {iou[0]:.3f} (canopy labels)")
+                continue
             scores = ", ".join(f"{n} {v:.3f}" for n, v in zip(CLASS_NAMES, iou))
             print(f"  {flight}: mIoU {iou.mean():.3f} ({scores})")
         if score > best:

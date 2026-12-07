@@ -7,7 +7,8 @@ Predicts every tile of the split and reports, for each class, the IoU, the
 precision (share of the pixels predicted as the class that are right) and the
 recall (share of the pixels of the class that are found), plus the confusion
 matrix. The test tiles are never used during training, so their scores show
-how the model does on new areas. Each flight is scored on its own.
+how the model does on new areas. Each flight is scored on its own; flights
+labelled with the canopy (tree / NOT_TREE) only on the tree class.
 
 --resolution simulates imagery coarser than RESOLUTION: each image is
 averaged down to that pixel size, then interpolated back to RESOLUTION,
@@ -24,7 +25,8 @@ import numpy as np
 import rasterio
 import torch
 
-from common import CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MODELS_DIR, RESOLUTION, tiles
+from common import (CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MODELS_DIR, NOT_TREE,
+                    RESOLUTION, tiles)
 from model.predict import load_model, predict_image
 
 
@@ -52,11 +54,24 @@ def confusion_matrix(names, model, device, tta=False, resolution=RESOLUTION):
         image = coarser(image, resolution)
         predicted = predict_image(model, device, image, tta)
         valid = (labels != IGNORE) & image.any(0)
+        if (labels == NOT_TREE).any():
+            # Tree / not tree only: count every other class as class 1.
+            labels, predicted = np.minimum(labels, 1), np.minimum(predicted, 1)
         confusion += np.bincount(labels[valid].astype(np.int64) * n + predicted[valid],
                                  minlength=n * n).reshape(n, n)
         print(f"\r[{i}/{len(names)}] {name}", end="", flush=True)
     print()
     return confusion
+
+
+def tree_report(confusion):
+    """Print the tree scores of a confusion matrix of tree (0) / not tree (1) labels."""
+    tree = confusion[:2, :2]
+    hits = tree[0, 0]
+    iou = hits / (tree[0].sum() + tree[:, 0].sum() - hits)
+    print(f"tree IoU {iou:.3f}, precision {hits / tree[:, 0].sum():.3f}, "
+          f"recall {hits / tree[0].sum():.3f}, pixel accuracy {np.trace(tree) / tree.sum():.3f}")
+    return np.array([iou])
 
 
 def report(confusion):
@@ -85,8 +100,13 @@ def evaluate(split="test", model_file="best.pt", flights=tuple(FLIGHTS), tta=Fal
             continue
         print(f"\n=== {model_file} on the {len(names)} {split} tiles of {flight}"
               f"{f' at {resolution} m' if resolution > RESOLUTION else ''}{' with TTA' if tta else ''} ===")
-        summary[flight] = report(confusion_matrix(names, model, device, tta, resolution))
-    print("\nmIoU: " + ", ".join(f"{f} {iou.mean():.3f}" for f, iou in summary.items()))
+        confusion = confusion_matrix(names, model, device, tta, resolution)
+        if "canopy_rmr" in FLIGHTS[flight]:
+            summary[flight] = tree_report(confusion)
+        else:
+            summary[flight] = report(confusion)
+    print("\nmIoU: " + ", ".join(f"{f} {iou.mean():.3f}{' (tree only)' if len(iou) == 1 else ''}"
+                                for f, iou in summary.items()))
     return summary
 
 

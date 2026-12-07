@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
 import requests
-from shapely.geometry import Polygon, shape
+from shapely.geometry import Polygon, box, shape
 from shapely.ops import unary_union
 
 from common import FLIGHTS
@@ -85,10 +85,24 @@ def size_mb(tile):
     return float(tile["TAILLE_FICHIER"].split()[0].replace(",", "."))
 
 
+def flight_tiles(session, flight):
+    """Index properties of the tiles of `flight` (a key of FLIGHTS) to download.
+
+    Tiles intersecting the city, or the flight's 'area' (lon/lat bounds) and
+    'locations' ('x-y' of the tile names) when it has them.
+    """
+    info = FLIGHTS[flight]
+    area = box(*info["area"]) if "area" in info else city_boundary(session)
+    tiles = city_tiles(session, area, info["project"])
+    if "locations" in info:
+        tiles = [t for t in tiles if t["NOM_FICHIER"].split("_")[2] in info["locations"]]
+    return tiles
+
+
 def download_imagery(flight="2021_CMQ"):
     project, dest = FLIGHTS[flight]["project"], FLIGHTS[flight]["dir"]
     session = requests.Session()
-    tiles = city_tiles(session, city_boundary(session), project)
+    tiles = flight_tiles(session, flight)
     if not tiles:
         raise SystemExit(f"No {FORMAT} tiles of project {project!r} intersect the city.")
     dest.mkdir(parents=True, exist_ok=True)

@@ -23,7 +23,16 @@ FLIGHTS = {
     "2025_IEQM": {"project": "2025_IEQM_ImageAeroportée_20cm",
                   "dir": DATA_DIR / "aerial_imagery_2025", "land_cover": 2024,
                   "offset": (0, -0.4)},  # measured on 4 tiles: +0.005 mIoU against without
+    # Saguenay, outside the land cover: labelled with the INSPQ canopy instead,
+    # which only tells tree from not tree (NOT_TREE). 3 km tiles over
+    # Chicoutimi, Jonquière and La Baie, flown in June 2020 (leaves on).
+    "2020_SAG": {"project": "2020_Decennal_20cm", "dir": DATA_DIR / "aerial_imagery_saguenay",
+                 "canopy_rmr": "Saguenay", "area": (-71.6, 48.16, -70.4, 48.77),
+                 "locations": ["257-5363", "260-5363", "263-5363", "257-5366", "260-5366",
+                               "263-5366", "248-5360", "251-5360", "248-5363", "251-5363",
+                               "275-5354", "275-5357"]},
 }
+CANOPY_DIR = DATA_DIR / "canopy_cover"
 DATASET_DIR = DATA_DIR / "dataset"
 MODELS_DIR = DATA_DIR / "models"
 
@@ -47,6 +56,7 @@ CLASS_NAMES = ["tree", "plantable", "not plantable", "water"]
 # from the tree green.
 COLOURS = ["#1a9641", "#fdd835", "#5c5c5c", "#2b83ba"]
 IGNORE = 255  # no imagery, no land cover, or unknown code
+NOT_TREE = 254  # canopy labels: not a tree, but which other class is unknown
 
 BLOCK_KM = 2             # tiles are split into train/val/test by blocks of this size
 SPLIT = {"val": 0.15, "test": 0.15}  # rest is train
