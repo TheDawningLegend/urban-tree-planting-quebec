@@ -22,7 +22,7 @@ FLIGHTS = {
     "2021_CMQ": {"project": "2021_CMQ_12cm", "dir": AERIAL_DIR, "land_cover": 2021},
     "2025_IEQM": {"project": "2025_IEQM_ImageAeroportée_20cm",
                   "dir": DATA_DIR / "aerial_imagery_2025", "land_cover": 2024,
-                  "offset": (0, -0.4)},  # measured on 4 tiles: +0.005 mIoU against without
+                  "offset": (0.2, -0.2)},  # median over 21 tiles (check_alignment.py)
     # Saguenay, outside the land cover: labelled with the INSPQ canopy instead,
     # which only tells tree from not tree (NOT_TREE). 3 km tiles over
     # Chicoutimi, Jonquière and La Baie, flown in June 2020 (leaves on).
