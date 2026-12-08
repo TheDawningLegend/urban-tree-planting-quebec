@@ -1,6 +1,7 @@
 """Train the land cover segmentation model on the dataset built by dataset/prepare_dataset.py.
 
-Usage: python src/model/train.py
+Usage: python src/model/train.py --out NAME.pt [--flights 2021_CMQ 2025_IEQM]
+                                 [--encoder resnet18] [--resolution-aug] [--epochs 30]
 
 A U-Net with an ImageNet-pretrained ResNet-18 encoder learns to predict the 4
 classes (tree, plantable, not plantable, water) from RGB only, so that it can
@@ -10,9 +11,18 @@ training adds strong colour, blur and noise changes. Tiles are split by 2 km
 blocks into train, validation and test sets, so that neighbouring (and thus
 similar) areas never end up on both sides. Each epoch trains on random
 patches with flips, rotations and colour changes, then reports the IoU of
-each class on fixed validation patches. The best model is saved to
-data/models/.
+each class on fixed validation patches of each flight. The model with the
+best mean of the flights' mIoU is saved to data/models/NAME.pt, with the
+name of its encoder.
+
+Flights labelled with the canopy only say tree or NOT_TREE: there the loss
+only asks for a low tree probability (partial_loss), and validation only
+scores the tree class; they are left out of the model selection.
+
+--resolution-aug also blurs half of the patches as if they came from coarser
+imagery (0.5 to 1.5 m) resampled to RESOLUTION, as predict.py is given.
 """
+import argparse
 import random
 import sys
 import time
@@ -27,7 +37,8 @@ import torchvision.transforms.functional as TF
 from rasterio.windows import Window
 from torch.utils.data import DataLoader, Dataset
 
-from common import (CLASS_NAMES, CLASSES, DATASET_DIR, IGNORE, MEAN, MODELS_DIR, STD,
+from common import (CLASS_NAMES, CLASSES, DATASET_DIR, FLIGHTS, IGNORE, MEAN, MODELS_DIR, NOT_TREE, STD,
+                    TRAIN_FLIGHTS,
                     colour_stats, create_model, match_colours, tiles, to_tensor)
 
 PATCH = 256              # patch side in pixels (128 m at 0.5 m)
@@ -37,6 +48,7 @@ PATCHES_PER_EPOCH = 4000
 VAL_PATCHES_PER_TILE = 8
 LEARNING_RATE = 1e-3
 WORKERS = 4
+COARSEST = 3            # resolution-aug: coarsest imagery simulated, in RESOLUTION pixels
 
 
 def tile_stats(name):
@@ -66,8 +78,8 @@ def to_tensors(image, labels):
 class RandomPatches(Dataset):
     """Random augmented patches from the given tiles; `length` patches per epoch."""
 
-    def __init__(self, names, length):
-        self.names, self.length = names, length
+    def __init__(self, names, length, resolution_aug=False):
+        self.names, self.length, self.resolution_aug = names, length, resolution_aug
         self.stats = {name: tile_stats(name) for name in names}
 
     def __len__(self):
@@ -86,7 +98,23 @@ class RandomPatches(Dataset):
         if rng.random() < 0.5:
             image, labels = image[:, :, ::-1], labels[:, ::-1]
         image, labels = to_tensors(image.copy(), labels.copy())
+        if self.resolution_aug and rng.random() < 0.5:
+            image = augment_resolution(image, rng)
         return augment_colours(image, rng), labels
+
+
+def augment_resolution(image, rng):
+    """Make a normalized image look like coarser imagery resampled to RESOLUTION.
+
+    It is averaged down by a random factor of 1 to COARSEST (0.5 to 1.5 m
+    pixels), then interpolated back to its size, as predict.py receives
+    imagery coarser than the training one.
+    """
+    size = image.shape[-1]
+    small = max(8, round(size / rng.uniform(1, COARSEST)))
+    image = torch.nn.functional.interpolate(image[None], size=small, mode="area")
+    return torch.nn.functional.interpolate(image, size=size, mode="bilinear",
+                                           align_corners=False)[0]
 
 
 def augment_colours(image, rng):
@@ -133,6 +161,34 @@ class FixedPatches(Dataset):
         return to_tensors(*read_patch(name, row, col, self.stats[name]))
 
 
+def partial_loss(logits, labels):
+    """Cross-entropy, where NOT_TREE pixels only count the probability of not being a tree.
+
+    For them the loss is -log(1 - p(tree)): any of the other classes is right.
+    """
+    known = labels.masked_fill(labels == NOT_TREE, IGNORE)
+    loss = torch.nn.functional.cross_entropy(logits, known, ignore_index=IGNORE, reduction="sum")
+    not_tree = labels == NOT_TREE
+    if not_tree.any():
+        log_not_tree = logits[:, 1:].logsumexp(1) - logits.logsumexp(1)
+        loss = loss - log_not_tree[not_tree].sum()
+    return loss / (labels != IGNORE).sum().clamp(min=1)
+
+
+@torch.no_grad()
+def tree_iou(model, loader, device):
+    """IoU of the tree class over the patches of `loader`, for tree / NOT_TREE labels."""
+    model.eval()
+    hits = union = 0
+    for image, labels in loader:
+        image, labels = image.to(device), labels.to(device)
+        predicted = model(image).argmax(1) == 0
+        valid, tree = labels != IGNORE, labels == 0
+        hits += (predicted & tree & valid).sum().item()
+        union += ((predicted | tree) & valid).sum().item()
+    return np.array([hits / max(union, 1)])
+
+
 @torch.no_grad()
 def evaluate(model, loader, device):
     """Return the IoU of each class over all the patches of `loader`."""
@@ -150,44 +206,64 @@ def evaluate(model, loader, device):
     return (intersection / union.clamp(min=1)).cpu().numpy()
 
 
-def train():
+def train(out, flights=tuple(TRAIN_FLIGHTS), encoder="resnet18", resolution_aug=False,
+          epochs=EPOCHS):
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    train_tiles, val_tiles = tiles("train"), tiles("val")
-    print(f"Device: {device}. Tiles: {len(train_tiles)} train, {len(val_tiles)} validation, "
-          f"{len(tiles('test'))} test (kept aside)")
+    train_tiles = tiles("train", flights)
+    val_tiles = {flight: tiles("val", [flight]) for flight in flights}
+    print(f"Device: {device}. Encoder {encoder}, flights {', '.join(flights)}, "
+          f"resolution augmentation {'on' if resolution_aug else 'off'}. Tiles: "
+          f"{len(train_tiles)} train, {sum(map(len, val_tiles.values()))} validation, "
+          f"{len(tiles('test', flights))} test (kept aside)")
 
-    train_loader = DataLoader(RandomPatches(train_tiles, PATCHES_PER_EPOCH),
-                              batch_size=BATCH_SIZE, num_workers=WORKERS, drop_last=True)
-    val_loader = DataLoader(FixedPatches(val_tiles), batch_size=BATCH_SIZE,
-                            num_workers=WORKERS)
-    model = create_model().to(device)
+    train_loader = DataLoader(RandomPatches(train_tiles, PATCHES_PER_EPOCH, resolution_aug),
+                              batch_size=BATCH_SIZE, num_workers=WORKERS, drop_last=True,
+                              persistent_workers=True)
+    val_loaders = {flight: DataLoader(FixedPatches(names), batch_size=BATCH_SIZE,
+                                      num_workers=WORKERS)
+                   for flight, names in val_tiles.items()}
+    model = create_model(encoder).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=LEARNING_RATE)
     scheduler = torch.optim.lr_scheduler.OneCycleLR(
-        optimizer, max_lr=LEARNING_RATE, total_steps=EPOCHS * len(train_loader))
-    loss_fn = torch.nn.CrossEntropyLoss(ignore_index=IGNORE)
+        optimizer, max_lr=LEARNING_RATE, total_steps=epochs * len(train_loader))
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     best = -1
-    for epoch in range(1, EPOCHS + 1):
+    for epoch in range(1, epochs + 1):
         model.train()
         start, total = time.time(), 0.0
         for image, labels in train_loader:
             image, labels = image.to(device), labels.to(device)
-            loss = loss_fn(model(image), labels)
+            loss = partial_loss(model(image), labels)
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
             scheduler.step()
             total += loss.item()
-        iou = evaluate(model, val_loader, device)
-        scores = ", ".join(f"{n} {v:.3f}" for n, v in zip(CLASS_NAMES, iou))
-        print(f"Epoch {epoch}/{EPOCHS}: loss {total / len(train_loader):.3f}, "
-              f"val mIoU {iou.mean():.3f} ({scores}), {time.time() - start:.0f} s")
-        if iou.mean() > best:
-            best = iou.mean()
-            torch.save(model.state_dict(), MODELS_DIR / "best.pt")
-            print(f"  saved {MODELS_DIR / 'best.pt'}")
+        ious = {flight: (tree_iou if "canopy_rmr" in FLIGHTS[flight] else evaluate)(model, loader, device)
+                for flight, loader in val_loaders.items()}
+        score = np.mean([iou.mean() for flight, iou in ious.items()
+                         if "canopy_rmr" not in FLIGHTS[flight]])
+        print(f"Epoch {epoch}/{epochs}: loss {total / len(train_loader):.3f}, "
+              f"val mIoU {score:.3f}, {time.time() - start:.0f} s")
+        for flight, iou in ious.items():
+            if "canopy_rmr" in FLIGHTS[flight]:
+                print(f"  {flight}: tree IoU {iou[0]:.3f} (canopy labels)")
+                continue
+            scores = ", ".join(f"{n} {v:.3f}" for n, v in zip(CLASS_NAMES, iou))
+            print(f"  {flight}: mIoU {iou.mean():.3f} ({scores})")
+        if score > best:
+            best = score
+            torch.save({"encoder": encoder, "state_dict": model.state_dict()}, MODELS_DIR / out)
+            print(f"  saved {MODELS_DIR / out}")
 
 
 if __name__ == "__main__":
-    train()
+    parser = argparse.ArgumentParser(description="Train the land cover segmentation model.")
+    parser.add_argument("--out", required=True, help="model file name in data/models/")
+    parser.add_argument("--flights", nargs="+", default=TRAIN_FLIGHTS, choices=TRAIN_FLIGHTS)
+    parser.add_argument("--encoder", default="resnet18")
+    parser.add_argument("--resolution-aug", action="store_true")
+    parser.add_argument("--epochs", type=int, default=EPOCHS)
+    args = parser.parse_args()
+    train(args.out, args.flights, args.encoder, args.resolution_aug, args.epochs)

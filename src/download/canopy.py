@@ -1,9 +1,9 @@
 """Download the INSPQ 2022 canopy GeoTIFF tiles into data/canopy_cover/.
 
-Usage: python src/download/canopy.py
+Usage: python src/download/canopy.py [flight]   (a key of FLIGHTS in common.py, default 2021_CMQ)
 
-Only the tiles overlapping the aerial imagery downloaded by
-download/imagery.py are kept; the others are useless for the analysis. Tiles
+Only the tiles of the flight's RMR (Québec unless it has a 'canopy_rmr')
+overlapping its aerial imagery downloaded by download/imagery.py are kept; the others are useless for the analysis. Tiles
 already on disk are skipped, so the script can be re-run at any time and picks
 up where it left off after an interruption.
 """
@@ -20,10 +20,8 @@ from rasterio.warp import transform_geom
 from shapely.geometry import box, mapping, shape
 from shapely.ops import unary_union
 
-from common import DATA_DIR
-from download.imagery import city_boundary, city_tiles
-
-CANOPY_DIR = DATA_DIR / "canopy_cover"
+from common import CANOPY_DIR, FLIGHTS
+from download.imagery import flight_tiles
 
 # One GeoTIFF per 1:20 000 map sheet. This CSV (from the "Canopée des six RMR
 # du Québec" dataset on Données Québec) lists the download URL of every sheet
@@ -33,14 +31,13 @@ CANOPY_INDEX_URL = (
     "b90d077d-5df7-47b1-90c7-00c323ac25a4/resource/"
     "6c33d647-a577-47d7-9258-78d41089651e/download/index_20k_rmr_canopee.csv"
 )
-# RMRs to download: Québec, Montréal, Gatineau, Saguenay, Sherbrooke,
-# Trois-Rivières. Use None to download all six (about 5.2 GB in total).
-CANOPY_RMRS = {"Québec"}
+# The six RMRs: Québec, Montréal, Gatineau, Saguenay, Sherbrooke, Trois-Rivières
+# (about 5.2 GB in total).
 
 
-def imagery_coverage(session):
-    """Return the area covered by the aerial imagery tiles, in WGS 84."""
-    return unary_union([t["geometry"] for t in city_tiles(session, city_boundary(session))])
+def imagery_coverage(session, flight):
+    """Return the area covered by the aerial imagery tiles of `flight`, in WGS 84."""
+    return unary_union([t["geometry"] for t in flight_tiles(session, flight)])
 
 
 def footprint(url):
@@ -49,17 +46,18 @@ def footprint(url):
         return shape(transform_geom(src.crs, "EPSG:4326", mapping(box(*src.bounds))))
 
 
-def download_canopy_tiles(rmrs=CANOPY_RMRS, dest=CANOPY_DIR):
-    """Download the canopy tiles of the given RMRs that overlap the aerial imagery."""
+def download_canopy_tiles(flight="2021_CMQ", dest=CANOPY_DIR):
+    """Download the canopy tiles of the flight's RMR that overlap its aerial imagery."""
+    rmr = FLIGHTS[flight].get("canopy_rmr", "Québec")
     session = requests.Session()
     response = session.get(CANOPY_INDEX_URL, timeout=60)
     response.raise_for_status()
     tiles = [row for row in csv.DictReader(io.StringIO(response.content.decode("utf-8-sig")))
-             if rmrs is None or row["rmr"] in rmrs]
+             if row["rmr"] == rmr]
     # The index footprints of the imagery tiles are only accurate to a few tens
     # of metres; shrink the coverage by ~50 m so that canopy tiles merely
     # touching the imagery along an edge are not downloaded.
-    coverage = imagery_coverage(session).buffer(-0.0005)
+    coverage = imagery_coverage(session, flight).buffer(-0.0005)
     print(f"Checking which of the {len(tiles)} canopy tiles overlap the aerial imagery...")
     tiles = [t for t in tiles if footprint(t["url"]).intersects(coverage)]
     print(f"{len(tiles)} canopy tiles overlap the aerial imagery")
@@ -85,4 +83,4 @@ def download_canopy_tiles(rmrs=CANOPY_RMRS, dest=CANOPY_DIR):
 
 
 if __name__ == "__main__":
-    download_canopy_tiles()
+    download_canopy_tiles(*sys.argv[1:])

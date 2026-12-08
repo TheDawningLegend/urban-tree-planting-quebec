@@ -1,10 +1,10 @@
 """Measure how well the land cover labels line up with the aerial imagery.
 
-Usage: python src/dataset/check_alignment.py
+Usage: python src/dataset/check_alignment.py [flight]   (a key of FLIGHTS, default 2021_CMQ)
 
-On a sample of aerial tiles, compares the greenness of the image with the
-vegetation of the land cover (read the same way as in prepare_dataset.py) at
-full 12 cm resolution, and finds the shift that best matches them. Tiles that
+On a sample of aerial tiles of the flight, compares the greenness of the image with the
+vegetation of its land cover year (read the same way as in prepare_dataset.py)
+at the full imagery resolution, and finds the shift that best matches them. Tiles that
 are almost all vegetation or have almost none give no usable match and are
 left out.
 """
@@ -19,7 +19,7 @@ import rasterio
 from rasterio.enums import Resampling
 from rasterio.windows import Window
 
-from common import AERIAL_DIR, IGNORE, LAND_COVER_PATH
+from common import FLIGHTS, IGNORE, land_cover_path
 from dataset.prepare_dataset import labels_on_grid
 
 SAMPLE = 40         # number of tiles to check
@@ -48,7 +48,7 @@ def tile_offset(path, land_cover):
     """Return (east, north, score): metres to move the labels by to match the image."""
     with rasterio.open(path) as src:
         window = Window((src.width - WINDOW) // 2, (src.height - WINDOW) // 2, WINDOW, WINDOW)
-        red, green, blue = src.read(window=window).astype(np.float32)
+        red, green, blue = src.read([1, 2, 3], window=window).astype(np.float32)
         transform, crs = src.window_transform(window), src.crs
     vegetation = labels_on_grid(land_cover, crs, transform, (WINDOW, WINDOW),
                                 lookup=VEGETATION, resampling=Resampling.nearest)
@@ -57,10 +57,11 @@ def tile_offset(path, land_cover):
     return cols * transform.a, rows * transform.e, score
 
 
-def check_alignment(seed=0):
-    paths = random.Random(seed).sample(sorted(AERIAL_DIR.glob("*.tif")), SAMPLE)
+def check_alignment(flight="2021_CMQ", seed=0):
+    paths = sorted(FLIGHTS[flight]["dir"].glob("*.tif"))
+    paths = random.Random(seed).sample(paths, min(SAMPLE, len(paths)))
     offsets = []
-    with rasterio.open(LAND_COVER_PATH) as land_cover:
+    with rasterio.open(land_cover_path(FLIGHTS[flight]["land_cover"])) as land_cover:
         for path in paths:
             east, north, score = tile_offset(path, land_cover)
             usable = score >= MIN_SCORE
@@ -78,4 +79,4 @@ def check_alignment(seed=0):
 
 
 if __name__ == "__main__":
-    check_alignment()
+    check_alignment(*sys.argv[1:])

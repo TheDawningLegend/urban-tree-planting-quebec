@@ -1,9 +1,10 @@
-"""Download the CMQuébec AI land cover raster into data/land_cover/.
+"""Download the CMQuébec AI land cover rasters into data/land_cover/.
 
 Usage: python src/download/land_cover.py
 
-The raster (12 cm, whole Communauté métropolitaine de Québec) is published on
-Données Québec under CC-BY-NC-SA 4.0 and is used as training labels. Pixel
+The rasters (12 cm, whole Communauté métropolitaine de Québec) is published on
+Données Québec under CC-BY-NC-SA 4.0 and is used as training labels: 2021 for the 2021 imagery, 2024 for the 2025 imagery.
+Pixel
 values (from the dataset's metadata):
     1 building, 3 tree, 4 vehicle, 5 miscellaneous objects, 6 water,
     7 pool, 8 mineral surface (gravel, bare soil, rock), 11 impervious surface
@@ -14,8 +15,8 @@ skipped, so the script can be re-run at any time and picks up where it left
 off after an interruption.
 """
 import shutil
-import zipfile
 import sys
+import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
@@ -24,10 +25,8 @@ import requests
 
 from common import LAND_COVER_DIR
 
-# 2021 matches the aerial imagery. A 2024 version is also published
-# (cmquebec_couverturesol_v2_2024.zip).
-LAND_COVER_URL = ("https://donnees.cmquebec.qc.ca/donneesqc/DonneesQuebec/"
-                  "cmquebec_couverturesol_v2_2021.zip")
+LAND_COVER_URL = "https://donnees.cmquebec.qc.ca/donneesqc/DonneesQuebec/cmquebec_couverturesol_v2_{year}.zip"
+YEARS = [2021, 2024]
 
 
 def download(session, url, path):
@@ -41,7 +40,7 @@ def download(session, url, path):
     tmp.replace(path)
 
 
-def download_land_cover(url=LAND_COVER_URL, dest=LAND_COVER_DIR):
+def download_land_cover(url, dest=LAND_COVER_DIR):
     dest.mkdir(parents=True, exist_ok=True)
     archive = dest / Path(url).name
     raster = dest / f"{Path(url).stem}.tif"
@@ -77,4 +76,5 @@ def download_land_cover(url=LAND_COVER_URL, dest=LAND_COVER_DIR):
 
 
 if __name__ == "__main__":
-    download_land_cover()
+    for year in YEARS:
+        download_land_cover(LAND_COVER_URL.format(year=year))

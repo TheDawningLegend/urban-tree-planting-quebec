@@ -3,9 +3,12 @@ Machine learning pipeline to identify and prioritize tree planting sites in Queb
 
 ## Trained model
 
-The trained U-Net (ResNet-18 encoder, 4 classes: tree, plantable, not plantable, water) is published in the [Releases](https://github.com/TheDawningLegend/urban-tree-planting-quebec/releases). Download `best.pt` into `data/models/` and run `python src/main.py` to detect on the map without training.
+The trained U-Net (4 classes: tree, plantable, not plantable, water) is published in the [Releases](https://github.com/TheDawningLegend/urban-tree-planting-quebec/releases). Download a model file into `data/models/`, run `python src/main.py`, choose it in the Model dropdown and use "Detect on visible area", without training.
 
-The model was trained on the 2021 Quebec City imagery resampled to 0.5 m and is not expected to work as well on other imagery, resolutions or regions.
+- `model-v2` (`model_v2.pt`, ResNet-50 encoder, recommended) is trained on the 2021 and 2025 Quebec City imagery and on Saguenay imagery labelled with the INSPQ canopy.
+- `model-v1` (`best.pt`, ResNet-18 encoder) is trained on the 2021 Quebec City imagery only.
+
+Both work on summer imagery at about 0.5 m. Tested on a city never trained on (Sherbrooke, July 2018), `model-v2` finds trees with an IoU of 0.86. They do not work on leaf-off (spring or late autumn) imagery, where they only find conifers.
 
 ## License
 
@@ -19,7 +22,10 @@ The project uses the following open data. Each dataset keeps the license of its 
 
 | Data | Use | Source | License |
 |---|---|---|---|
-| Couverture matricielle des sols générée par intelligence artificielle (2021), © Communauté métropolitaine de Québec | Training labels | [Données Québec](https://www.donneesquebec.ca/recherche/dataset/couverture-matricielle-des-sols-generee-par-intelligence-artificielle-cmquebec) | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
+| Couverture matricielle des sols générée par intelligence artificielle (2021 and 2024), © Communauté métropolitaine de Québec | Training labels | [Données Québec](https://www.donneesquebec.ca/recherche/dataset/couverture-matricielle-des-sols-generee-par-intelligence-artificielle-cmquebec) | [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) |
 | Orthomosaïque 2021, 12 cm, © Communauté métropolitaine de Québec 2021 | Aerial imagery (model input) | [Imagerie orthorectifiée du Québec](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec), Gouvernement du Québec | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| Canopée des six RMR du Québec (2022), INSPQ | Selection of the canopy tiles | [Données Québec](https://www.donneesquebec.ca/recherche/dataset/canopee-des-six-rmr-du-quebec) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Imagerie aéroportée 2025, 20 cm (Québec) and orthomosaïque décennale 2020, 20 cm (Saguenay), © Gouvernement du Québec | Aerial imagery (training) | [Imagerie orthorectifiée du Québec](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Orthomosaïque 2023, 20 cm, © Géomont, and inventaire écoforestier 2018, 20 cm (WMS), © Gouvernement du Québec (Sherbrooke) | Aerial imagery (test only) | [Imagerie orthorectifiée du Québec](https://www.donneesquebec.ca/recherche/dataset/imagerie-orthorectifiee-du-quebec) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| Canopée des six RMR du Québec (2022), INSPQ | Tree labels outside Quebec City (Saguenay training, Sherbrooke test) | [Données Québec](https://www.donneesquebec.ca/recherche/dataset/canopee-des-six-rmr-du-quebec) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| OpenStreetMap, © OpenStreetMap contributors | Bare soil or gravel areas, to split the mineral surfaces of the land cover | [openstreetmap.org](https://www.openstreetmap.org/copyright) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) |
 | Arrondissements, © Ville de Québec | City limits | [Données Québec](https://www.donneesquebec.ca/recherche/dataset/vque_2) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |

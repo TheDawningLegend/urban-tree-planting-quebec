@@ -2,22 +2,31 @@
 
 Usage: python src/main.py
 
-Opens a window over all the tiles in data/aerial_imagery/. Drag to pan and
-scroll to zoom. "Detect on visible area" runs the model on what is in view
-and shows the predicted classes on top; "Hide detection" hides or shows them
-again. "Export figure" saves the view to data/figures/ for the poster.
+Opens a window with the map of the aerial tiles of a flight on the left and a
+sidebar on the right. Drag to pan and scroll to zoom. In the sidebar, choose
+the imagery (any flight of FLIGHTS on disk) and the model (any file of
+data/models/), then "Detect on visible area" runs the model on what is in
+view and shows the predicted classes on top. "Export figure" saves the view to
+data/figures/ for the poster.
 """
+import sys
+import traceback
+
 import matplotlib.pyplot as plt
 import numpy as np
 import rasterio
 from matplotlib import patheffects
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
-from matplotlib.widgets import Button, Slider
+from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
+from matplotlib.figure import Figure
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QLabel, QMainWindow,
+                             QPushButton, QSlider, QSplitter, QVBoxLayout, QWidget)
 from rasterio.enums import Resampling
 from rasterio.merge import merge
 
-from common import AERIAL_DIR, CLASS_NAMES, COLOURS, DATA_DIR, RESOLUTION
+from common import CLASS_NAMES, COLOURS, DATA_DIR, FLIGHTS, MODELS_DIR, RESOLUTION
 # Small downsampled copies of the aerial tiles, so the whole mosaic can be
 # shown without decoding every full-resolution file each time.
 PREVIEW_DIR = DATA_DIR / "preview"
@@ -45,11 +54,12 @@ def tile_preview(path, bounds):
     return rgb
 
 
-def preview_mosaic(bounds):
+def preview_mosaic(bounds, progress=None):
     """Assemble the previews of all tiles into one RGB array.
 
     `bounds` maps each tile path to its rasterio bounds. Returns the array and
-    the (left, top) coordinates of its upper-left corner.
+    the (left, top) coordinates of its upper-left corner. `progress(done,
+    total)` is called after each preview built.
     """
     left = min(b.left for b in bounds.values())
     top = max(b.top for b in bounds.values())
@@ -60,7 +70,11 @@ def preview_mosaic(bounds):
     to_build = sum(not (PREVIEW_DIR / f"{p.stem}.png").exists() for p in bounds)
     if to_build:
         print(f"Building previews for {to_build} new tiles (cached for next time)...")
+    built = 0
     for path, b in bounds.items():
+        if progress and not (PREVIEW_DIR / f"{path.stem}.png").exists():
+            built += 1
+            progress(built, to_build)
         rgb = tile_preview(path, b)
         row, col = round((top - b.top) / PREVIEW_RES), round((b.left - left) / PREVIEW_RES)
         region = mosaic[row:row + rgb.shape[0], col:col + rgb.shape[1]]
@@ -154,16 +168,46 @@ def save_figure(path, view, image, extent, classes=None, classes_extent=None, op
         plt.close(fig)
 
 
-class AerialViewer:
-    """Pan/zoom window over all downloaded aerial tiles, with the model on demand.
+class MapView:
+    """Pan/zoom map over the aerial tiles of one flight, drawn with matplotlib.
 
     Opens on the whole area covered by the tiles. Zoomed out, the view is
     drawn from cached previews; zoomed in past the preview resolution, it is
-    re-read from the original files (down to 12 cm). The view is redrawn as
-    soon as panning or zooming pauses.
+    re-read from the original files. The view is redrawn as soon as panning or
+    zooming pauses. `on_status` receives the messages for the user and
+    `on_source` where the view is drawn from.
     """
 
-    def __init__(self, paths, prediction_opacity=0.6):
+    def __init__(self, on_status, on_source):
+        self.on_status, self.on_source = on_status, on_source
+        self.fig = Figure(layout="constrained")
+        self.canvas = FigureCanvasQTAgg(self.fig)
+        self.ax = self.fig.add_subplot()
+        self.ax.set_facecolor("black")
+        blank = np.zeros((1, 1, 3), dtype=np.uint8)
+        # Coarse copy of the whole mosaic, shown while a detailed view is computed.
+        self.overview = self.ax.imshow(blank)
+        self.view = self.ax.imshow(blank, zorder=2, visible=False)
+        self.prediction_view = self.ax.imshow(np.ma.masked_all((1, 1)), zorder=4,
+                                              interpolation="nearest", visible=False)
+        self.legend = None
+        self.bounds = {}
+
+        self.timer = self.canvas.new_timer(interval=250)
+        self.timer.single_shot = True
+        self.timer.add_callback(self.render)
+        self.ax.callbacks.connect("xlim_changed", lambda _: self.timer.start())
+        self.ax.callbacks.connect("ylim_changed", lambda _: self.timer.start())
+        self.canvas.mpl_connect("resize_event", lambda _: self.timer.start())
+        # Mouse navigation: drag to pan, scroll to zoom.
+        self.drag = None
+        self.canvas.mpl_connect("button_press_event", self.start_drag)
+        self.canvas.mpl_connect("motion_notify_event", self.drag_to)
+        self.canvas.mpl_connect("button_release_event", self.end_drag)
+        self.canvas.mpl_connect("scroll_event", self.zoom)
+
+    def load(self, paths, progress=None):
+        """Show the tiles `paths` (all in one CRS), zoomed out on their whole area."""
         self.bounds = {}
         crs = set()
         for path in paths:
@@ -173,72 +217,26 @@ class AerialViewer:
                 self.native_res = src.res[0]
         if len(crs) > 1:
             raise ValueError(f"Aerial tiles use several CRS ({crs}); keep a single project.")
-        self.crs = crs.pop()
-
-        self.mosaic, (self.left, self.top) = preview_mosaic(self.bounds)
+        crs = crs.pop()
+        self.mosaic, (self.left, self.top) = preview_mosaic(self.bounds, progress)
         height, width = self.mosaic.shape[:2]
         # Area covered by the tiles, as an imshow extent (left, right, bottom, top).
-        self.extent = extent = (self.left, self.left + width * PREVIEW_RES,
-                                self.top - height * PREVIEW_RES, self.top)
-
-        # Map and controls in separate subfigures, each with its own layout.
-        self.fig = plt.figure(figsize=(11, 10), layout="constrained")
-        map_fig, controls_fig = self.fig.subfigures(2, 1, height_ratios=[40, 3.5])
-        self.ax = map_fig.subplots()
-        axes = controls_fig.subplot_mosaic(
-            [["prediction"] * 6,
-             ["detect"] * 2 + ["toggle"] * 2 + ["export"] * 2], height_ratios=[1, 1.4])
-        self.ax.set_facecolor("black")
-        # Coarse copy of the whole mosaic, shown while a detailed view is computed.
+        self.extent = (self.left, self.left + width * PREVIEW_RES,
+                       self.top - height * PREVIEW_RES, self.top)
         step = max(1, max(height, width) // 2000)
-        self.ax.imshow(self.mosaic[::step, ::step], extent=extent)
-        self.ax.autoscale(False)  # stop set_extent below from moving the view
-        blank = np.zeros((1, 1), dtype=np.uint8)
-        self.view = self.ax.imshow(np.dstack([blank] * 3), extent=extent, zorder=2,
-                                   visible=False)
-        self.ax.set_xlabel(f"x (m, {self.crs})")
-
-        # Model prediction, filled by detect().
-        self.model = self.device = self.legend = None
-        self.prediction_view = self.ax.imshow(np.ma.masked_all((1, 1)), extent=extent, zorder=4,
-                                              alpha=prediction_opacity, interpolation="nearest",
-                                              visible=False)
-        self.prediction_slider = Slider(axes["prediction"], "Prediction opacity", 0, 1,
-                                        valinit=prediction_opacity)
-        self.prediction_slider.on_changed(self.set_prediction_opacity)
-        self.detect_button = Button(axes["detect"], "Detect on visible area")
-        self.detect_button.on_clicked(self.detect)
-        self.toggle_button = Button(axes["toggle"], "Hide detection")
-        self.toggle_button.on_clicked(self.toggle_detection)
-        self.export_button = Button(axes["export"], "Export figure")
-        self.export_button.on_clicked(self.export)
-        # Title: where the view is drawn from, and the last message for the user.
-        self.source = self.status = ""
-
-        self.timer = self.fig.canvas.new_timer(interval=250)
-        self.timer.single_shot = True
-        self.timer.add_callback(self.render)
-        self.ax.callbacks.connect("xlim_changed", lambda _: self.timer.start())
-        self.ax.callbacks.connect("ylim_changed", lambda _: self.timer.start())
-        self.fig.canvas.mpl_connect("resize_event", lambda _: self.timer.start())
-        self.timer.start()
-
-        # Mouse navigation: drag to pan, scroll to zoom.
-        self.drag = None
-        self.fig.canvas.mpl_connect("button_press_event", self.start_drag)
-        self.fig.canvas.mpl_connect("motion_notify_event", self.drag_to)
-        self.fig.canvas.mpl_connect("button_release_event", self.end_drag)
-        self.fig.canvas.mpl_connect("scroll_event", self.zoom)
-
-    def set_prediction_opacity(self, value):
-        self.prediction_view.set_alpha(value)
-        self.fig.canvas.draw_idle()
-
-    # Mouse navigation (the toolbar's home button goes back to the whole area).
+        self.overview.set_data(self.mosaic[::step, ::step])
+        self.overview.set_extent(self.extent)
+        self.view.set_visible(False)
+        self.clear_detection()
+        self.ax.set_xlabel(f"x (m, {crs})")
+        self.ax.set_xlim(self.extent[:2])
+        self.ax.set_ylim(self.extent[2:])
+        self.ax.set_aspect("equal")
+        self.canvas.draw_idle()
 
     def start_drag(self, event):
         """Start panning on a left click in the map, unless a toolbar mode is on."""
-        toolbar = self.fig.canvas.toolbar
+        toolbar = self.canvas.toolbar
         if (event.inaxes is not self.ax or event.button != 1
                 or (toolbar is not None and toolbar.mode)):  # leave the toolbar modes alone
             return
@@ -253,7 +251,7 @@ class AerialViewer:
         dy = (event.y - y) * (y1 - y0) / self.ax.bbox.height
         self.ax.set_xlim(x0 - dx, x1 - dx)
         self.ax.set_ylim(y0 - dy, y1 - dy)
-        self.fig.canvas.draw_idle()
+        self.canvas.draw_idle()
 
     def end_drag(self, _event):
         self.drag = None
@@ -268,20 +266,7 @@ class AerialViewer:
         y0, y1 = self.ax.get_ylim()
         self.ax.set_xlim(x + (x0 - x) * factor, x + (x1 - x) * factor)
         self.ax.set_ylim(y + (y0 - y) * factor, y + (y1 - y) * factor)
-        self.fig.canvas.draw_idle()
-
-    def toggle_detection(self, _event=None):
-        """Hide or show the last detection (and its legend)."""
-        if self.legend is None:
-            self.set_status("No detection yet: press \"Detect on visible area\"")
-            return
-        self.show_detection(not self.prediction_view.get_visible())
-
-    def show_detection(self, visible):
-        self.prediction_view.set_visible(visible)
-        self.legend.set_visible(visible)
-        self.toggle_button.label.set_text("Hide detection" if visible else "Show detection")
-        self.fig.canvas.draw_idle()
+        self.canvas.draw_idle()
 
     def view_bounds(self):
         """The visible area (x0, y0, x1, y1), cut to the area covered by the tiles."""
@@ -328,88 +313,40 @@ class AerialViewer:
             return None, None
         return np.moveaxis(data, 0, -1), grid_extent(transform, data.shape[1:])
 
-    def detect(self, _event=None):
-        """Run the model on the visible area and show the predicted classes.
-
-        They stay in place while panning, until the next detection.
-        """
-        # Imported here: torch is slow to load and not needed just to browse.
-        from model.predict import load_model, predict_image  # imports torch: only when needed
-
-        x0, y0, x1, y1 = self.view_bounds()
-        area = (x1 - x0) * (y1 - y0)
-        if area <= 0:
-            self.set_status("Detection: no imagery in view")
-            return
-        if area > MAX_DETECT_AREA:
-            self.set_status(f"Detection: zoom in, the view is {area / 1e6:.0f} km² "
-                            f"(at most {MAX_DETECT_AREA / 1e6:.0f} km²)")
-            return
-        self.set_status(f"Detecting on {area / 1e6:.2f} km²...")
-        self.fig.canvas.draw()  # show the message before the long computation
-        self.fig.canvas.flush_events()
-        if self.model is None:
-            self.model, self.device = load_model()
-        # The model was trained on images averaged down to RESOLUTION.
-        image, transform = self.read_tiles(x0, y0, x1, y1, RESOLUTION, Resampling.average)
-        classes = predict_image(self.model, self.device, image)
-        classes = np.ma.masked_where(~image.any(0), classes)  # no imagery: transparent
-
+    def show_classes(self, classes, transform):
+        """Draw the predicted `classes` (masked array on `transform`) with a legend."""
         cmap = class_colours()
         self.prediction_view.set_data(classes)
         self.prediction_view.set_cmap(cmap)
         self.prediction_view.set_clim(-0.5, cmap.N - 0.5)
         self.prediction_view.set_extent(grid_extent(transform, classes.shape))
         shares = class_shares(classes, cmap.N)
+        if self.legend is not None:
+            self.legend.remove()
         self.legend = self.ax.legend(handles=class_legend(shares), loc="upper right",
                                      title="Prediction", framealpha=0.8)
         self.show_detection(True)
-        self.set_status(f"Detected on {area / 1e6:.2f} km²: {shares[1]:.0%} plantable")
-        print(self.status)
+        return shares
 
-    def export(self, _event=None):
-        """Save the visible area as a figure for the poster, in data/figures/.
+    def show_detection(self, visible):
+        self.prediction_view.set_visible(visible and self.legend is not None)
+        if self.legend is not None:
+            self.legend.set_visible(visible)
+        self.canvas.draw_idle()
 
-        The aerial image is re-read at about EXPORT_PIXELS pixels wide. The
-        detection is added (at the opacity of the slider) when it is shown and
-        covers the whole view.
-        """
-        view = x0, y0, x1, y1 = self.view_bounds()
-        if x1 <= x0 or y1 <= y0:
-            self.set_status("Export: no imagery in view")
-            return
-        res = max(self.native_res, (x1 - x0) / EXPORT_PIXELS)
-        if res >= PREVIEW_RES:
-            image, extent = self.from_previews(*view, res)
-        else:
-            image, extent = self.from_tiles(*view, res, Resampling.average)
-        # No imagery (black) is transparent rather than black on the poster.
-        image = np.dstack([image, np.where(image.any(-1), 255, 0).astype(np.uint8)])
+    def clear_detection(self):
+        if self.legend is not None:
+            self.legend.remove()
+            self.legend = None
+        self.prediction_view.set_visible(False)
 
-        classes = classes_extent = None
-        if self.prediction_view.get_visible():
-            left, right, bottom, top = self.prediction_view.get_extent()
-            if left <= x0 and right >= x1 and bottom <= y0 and top >= y1:
-                classes = self.prediction_view.get_array()
-                classes_extent = (left, right, bottom, top)
-
-        FIGURES_DIR.mkdir(parents=True, exist_ok=True)
-        path = FIGURES_DIR / f"view_{x0:.0f}_{y0:.0f}_{(x1 - x0) / 1000:.1f}km"
-        save_figure(path, view, image, extent, classes, classes_extent,
-                    self.prediction_slider.val)
-        self.set_status(f"Exported {path}.png and .pdf")
-        print(self.status)
-
-    def set_status(self, text):
-        self.status = text
-        self.update_title()
-        self.fig.canvas.draw_idle()
-
-    def update_title(self):
-        self.ax.set_title(f"{len(self.bounds)} aerial tiles — {self.source}"
-                          + (f"\n{self.status}" if self.status else ""))
+    def set_opacity(self, value):
+        self.prediction_view.set_alpha(value)
+        self.canvas.draw_idle()
 
     def render(self):
+        if not self.bounds:
+            return
         x0, x1 = sorted(self.ax.get_xlim())
         y0, y1 = sorted(self.ax.get_ylim())
         res = (x1 - x0) / max(self.ax.bbox.width, 1)  # metres per screen pixel
@@ -426,16 +363,193 @@ class AerialViewer:
             self.view.set_data(image)
             self.view.set_extent(extent)
             self.view.set_visible(True)
-        self.source = f"{res:.2f} m/screen pixel, from {source}"
-        self.update_title()
-        self.fig.canvas.draw_idle()
+        self.on_source(f"{res:.2f} m/screen pixel, from {source}")
+        self.canvas.draw_idle()
 
-    def show(self):
-        plt.show()
+
+def flight_tiles(flight):
+    """Aerial tiles of `flight` (a key of FLIGHTS) on disk."""
+    return sorted(FLIGHTS[flight]["dir"].glob("*.tif"))
+
+
+class ViewerWindow(QMainWindow):
+    """The map, with a sidebar to choose the imagery and the model and to run them."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Urban tree planting, Quebec")
+        self.resize(1300, 900)
+        self.model = self.device = None
+        self.loaded_model = None  # file of self.model
+
+        self.source = QLabel()
+        self.statusBar().addPermanentWidget(self.source)
+        self.map = MapView(self.set_status, self.source.setText)
+        map_panel = QWidget()
+        map_layout = QVBoxLayout(map_panel)
+        map_layout.setContentsMargins(0, 0, 0, 0)
+        map_layout.addWidget(NavigationToolbar2QT(self.map.canvas, map_panel))
+        map_layout.addWidget(self.map.canvas)
+
+        self.imagery = QComboBox()
+        for flight in FLIGHTS:
+            n = len(flight_tiles(flight))
+            if n:
+                self.imagery.addItem(f"{flight} ({n} tiles)", flight)
+        self.imagery.currentIndexChanged.connect(self.load_imagery)
+        self.models = QComboBox()
+        # Model files in data/models/, best.pt first.
+        for path in sorted(MODELS_DIR.glob("*.pt"), key=lambda p: (p.name != "best.pt", p.name)):
+            self.models.addItem(path.name, path)
+        self.models.currentIndexChanged.connect(
+            lambda: self.set_status(f"Model {self.models.currentText()}: used at the next detection"))
+        self.tta = QCheckBox("Test-time augmentation (8x slower)")
+        self.tta.setToolTip("Average the prediction over the 8 flips and rotations of the image")
+        self.opacity = QSlider(Qt.Orientation.Horizontal)
+        self.opacity.setRange(0, 100)
+        self.opacity.setValue(60)
+        self.opacity.valueChanged.connect(lambda v: self.map.set_opacity(v / 100))
+        self.map.set_opacity(0.6)
+        detect = QPushButton("Detect on visible area")
+        detect.clicked.connect(self.detect)
+        self.show_detection = QCheckBox("Show detection")
+        self.show_detection.setChecked(True)
+        self.show_detection.toggled.connect(self.map.show_detection)
+        export = QPushButton("Export figure")
+        export.setToolTip(f"Save the view as PNG and PDF ({EXPORT_DPI} dpi) in {FIGURES_DIR}")
+        export.clicked.connect(self.export)
+
+        sidebar = QWidget()
+        sidebar.setFixedWidth(280)
+        form = QFormLayout(sidebar)
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapAllRows)
+        form.addRow("Imagery", self.imagery)
+        form.addRow("Model", self.models)
+        form.addRow(self.tta)
+        form.addRow(detect)
+        form.addRow("Prediction opacity", self.opacity)
+        form.addRow(self.show_detection)
+        form.addRow(export)
+
+        splitter = QSplitter()
+        splitter.addWidget(map_panel)
+        splitter.addWidget(sidebar)
+        splitter.setStretchFactor(0, 1)
+        self.setCentralWidget(splitter)
+        if self.imagery.count():
+            self.load_imagery()
+        else:
+            self.set_status("No aerial imagery on disk: run src/download/imagery.py first")
+
+    def set_status(self, text):
+        self.statusBar().showMessage(text)
+        print(text)
+
+    def busy(self, text):
+        """Show `text` and a wait cursor before a long computation (undone by done())."""
+        self.set_status(text)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        QApplication.processEvents()
+
+    def done(self, text):
+        QApplication.restoreOverrideCursor()
+        self.set_status(text)
+
+    def load_imagery(self):
+        flight = self.imagery.currentData()
+        self.busy(f"Loading {flight}...")
+
+        def progress(done, total):
+            self.statusBar().showMessage(f"Loading {flight}: preview {done}/{total} "
+                                         "(built once, then cached)")
+            QApplication.processEvents()
+        try:
+            self.map.load(flight_tiles(flight), progress)
+        except Exception as error:
+            traceback.print_exc()
+            self.done(f"Loading {flight} failed: {error}")
+            return
+        self.done(f"{flight}: {len(self.map.bounds)} tiles")
+
+    def detect(self):
+        """Run the chosen model on the visible area and show the predicted classes.
+
+        They stay in place while panning, until the next detection.
+        """
+        x0, y0, x1, y1 = self.map.view_bounds()
+        area = (x1 - x0) * (y1 - y0)
+        if area <= 0:
+            self.set_status("Detection: no imagery in view")
+            return
+        if area > MAX_DETECT_AREA:
+            self.set_status(f"Detection: zoom in, the view is {area / 1e6:.0f} km² "
+                            f"(at most {MAX_DETECT_AREA / 1e6:.0f} km²)")
+            return
+        path = self.models.currentData()
+        if path is None:
+            self.set_status(f"Detection: no model file in {MODELS_DIR}")
+            return
+        tta = self.tta.isChecked()
+        self.busy(f"Detecting on {area / 1e6:.2f} km² with {path.name}"
+                  f"{' and TTA' if tta else ''}...")
+        try:
+            # Imported here: torch is slow to load and not needed just to browse.
+            from model.predict import load_model, predict_image
+            if self.loaded_model != path:
+                self.model, self.device = load_model(path)
+                self.loaded_model = path
+            # The model was trained on images averaged down to RESOLUTION.
+            image, transform = self.map.read_tiles(x0, y0, x1, y1, RESOLUTION, Resampling.average)
+            classes = predict_image(self.model, self.device, image, tta)
+            classes = np.ma.masked_where(~image.any(0), classes)  # no imagery: transparent
+            shares = self.map.show_classes(classes, transform)
+            self.map.show_detection(self.show_detection.isChecked())
+        except Exception as error:  # an exception escaping a Qt slot would end the app
+            traceback.print_exc()
+            self.done(f"Detection failed: {error}")
+            return
+        self.done(f"Detected on {area / 1e6:.2f} km² with {path.name}{' and TTA' if tta else ''}: "
+                  f"{shares[1]:.0%} plantable")
+
+    def export(self):
+        """Save the visible area as a figure for the poster, in data/figures/.
+
+        The aerial image is re-read at about EXPORT_PIXELS pixels wide. The
+        detection is added (at the chosen opacity) when it is shown and covers
+        the whole view.
+        """
+        view = x0, y0, x1, y1 = self.map.view_bounds()
+        if x1 <= x0 or y1 <= y0:
+            self.set_status("Export: no imagery in view")
+            return
+        self.busy("Exporting...")
+        res = max(self.map.native_res, (x1 - x0) / EXPORT_PIXELS)
+        if res >= PREVIEW_RES:
+            image, extent = self.map.from_previews(*view, res)
+        else:
+            image, extent = self.map.from_tiles(*view, res, Resampling.average)
+        # No imagery (black) is transparent rather than black on the poster.
+        image = np.dstack([image, np.where(image.any(-1), 255, 0).astype(np.uint8)])
+
+        classes = classes_extent = None
+        prediction = self.map.prediction_view
+        if prediction.get_visible():
+            left, right, bottom, top = prediction.get_extent()
+            if left <= x0 and right >= x1 and bottom <= y0 and top >= y1:
+                classes = prediction.get_array()
+                classes_extent = (left, right, bottom, top)
+
+        FIGURES_DIR.mkdir(parents=True, exist_ok=True)
+        path = FIGURES_DIR / f"view_{x0:.0f}_{y0:.0f}_{(x1 - x0) / 1000:.1f}km"
+        save_figure(path, view, image, extent, classes, classes_extent, self.opacity.value() / 100)
+        self.done(f"Exported {path}.png and .pdf")
 
 
 def main():
-    AerialViewer(sorted(AERIAL_DIR.glob("*.tif"))).show()
+    app = QApplication(sys.argv)
+    window = ViewerWindow()
+    window.show()
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
