@@ -41,7 +41,7 @@ def plantable_zones(classes, transform, min_area=MIN_ZONE_AREA, smooth=SMOOTH):
     (share of each class of CLASS_NAMES among the zone's pixels).
     """
     pixel = abs(transform.a)
-    plantable = np.ma.filled(classes, -1) == PLANTABLE
+    plantable = (np.asarray(classes) == PLANTABLE) & ~np.ma.getmaskarray(classes)
     # Closing then opening by a disk, on the pixels (much faster than buffering
     # the polygons): fills narrow gaps and notches, cuts thin links and spurs.
     radius = max(1, round(smooth / pixel))
