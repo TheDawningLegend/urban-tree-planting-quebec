@@ -3,10 +3,10 @@ Machine learning pipeline to identify and prioritize tree planting sites in Queb
 
 ## Trained model
 
-The trained U-Net (4 classes: tree, plantable, not plantable, water) is published in the [Releases](https://github.com/TheDawningLegend/urban-tree-planting-quebec/releases). Download `best.pt` into `data/models/` and run `python src/main.py` to detect on the map without training.
+The trained U-Net (4 classes: tree, plantable, not plantable, water) is published in the [Releases](https://github.com/TheDawningLegend/urban-tree-planting-quebec/releases). Download a model file into `data/models/`, run `python src/main.py`, choose it in the Model dropdown and use "Detect on visible area", without training.
 
-- `model-v2` (ResNet-50 encoder) is trained on the 2021 and 2025 Quebec City imagery and on Saguenay imagery labelled with the INSPQ canopy. It needs the code of this branch (`feature/model-v2`, or the `model-v2` tag).
-- `model-v1` (ResNet-18 encoder) is trained on the 2021 Quebec City imagery only, and works with the code of `main`.
+- `model-v2` (`model_v2.pt`, ResNet-50 encoder, recommended) is trained on the 2021 and 2025 Quebec City imagery and on Saguenay imagery labelled with the INSPQ canopy.
+- `model-v1` (`best.pt`, ResNet-18 encoder) is trained on the 2021 Quebec City imagery only.
 
 Both work on summer imagery at about 0.5 m. Tested on a city never trained on (Sherbrooke, July 2018), `model-v2` finds trees with an IoU of 0.86. They do not work on leaf-off (spring or late autumn) imagery, where they only find conifers.
 
