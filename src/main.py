@@ -17,7 +17,7 @@ from matplotlib.widgets import Button, Slider
 from rasterio.enums import Resampling
 from rasterio.merge import merge
 
-from common import AERIAL_DIR, CLASS_NAMES, COLOURS, DATA_DIR, RESOLUTION
+from common import AERIAL_DIR, CLASS_NAMES, COLOURS, DATA_DIR, MODELS_DIR, RESOLUTION
 # Small downsampled copies of the aerial tiles, so the whole mosaic can be
 # shown without decoding every full-resolution file each time.
 PREVIEW_DIR = DATA_DIR / "preview"
@@ -186,8 +186,9 @@ class AerialViewer:
         map_fig, controls_fig = self.fig.subfigures(2, 1, height_ratios=[40, 3.5])
         self.ax = map_fig.subplots()
         axes = controls_fig.subplot_mosaic(
-            [["prediction"] * 6,
-             ["detect"] * 2 + ["toggle"] * 2 + ["export"] * 2], height_ratios=[1, 1.4])
+            [["prediction"] * 8,
+             ["model"] * 2 + ["detect"] * 2 + ["toggle"] * 2 + ["export"] * 2],
+            height_ratios=[1, 1.4])
         self.ax.set_facecolor("black")
         # Coarse copy of the whole mosaic, shown while a detailed view is computed.
         step = max(1, max(height, width) // 2000)
@@ -206,6 +207,12 @@ class AerialViewer:
         self.prediction_slider = Slider(axes["prediction"], "Prediction opacity", 0, 1,
                                         valinit=prediction_opacity)
         self.prediction_slider.on_changed(self.set_prediction_opacity)
+        # Model files in data/models/, chosen with the model button (best.pt first).
+        self.model_files = sorted(MODELS_DIR.glob("*.pt"), key=lambda p: (p.name != "best.pt", p.name))
+        self.model_index = 0
+        self.model_button = Button(axes["model"], "")
+        self.model_button.on_clicked(self.next_model)
+        self.update_model_button()
         self.detect_button = Button(axes["detect"], "Detect on visible area")
         self.detect_button.on_clicked(self.detect)
         self.toggle_button = Button(axes["toggle"], "Hide detection")
@@ -229,6 +236,23 @@ class AerialViewer:
         self.fig.canvas.mpl_connect("motion_notify_event", self.drag_to)
         self.fig.canvas.mpl_connect("button_release_event", self.end_drag)
         self.fig.canvas.mpl_connect("scroll_event", self.zoom)
+
+    def model_name(self):
+        return self.model_files[self.model_index].name if self.model_files else "none"
+
+    def update_model_button(self):
+        self.model_button.label.set_text(f"Model: {self.model_name()}")
+
+    def next_model(self, event):
+        """Left click: next model file, right click: previous one. Loaded at the next detection."""
+        if not self.model_files:
+            self.set_status(f"No model file in {MODELS_DIR}")
+            return
+        step = -1 if event.button == 3 else 1
+        self.model_index = (self.model_index + step) % len(self.model_files)
+        self.model = None
+        self.update_model_button()
+        self.set_status(f"Model {self.model_name()}: used at the next detection")
 
     def set_prediction_opacity(self, value):
         self.prediction_view.set_alpha(value)
@@ -345,11 +369,14 @@ class AerialViewer:
             self.set_status(f"Detection: zoom in, the view is {area / 1e6:.0f} km² "
                             f"(at most {MAX_DETECT_AREA / 1e6:.0f} km²)")
             return
-        self.set_status(f"Detecting on {area / 1e6:.2f} km²...")
+        if not self.model_files:
+            self.set_status(f"Detection: no model file in {MODELS_DIR}")
+            return
+        self.set_status(f"Detecting on {area / 1e6:.2f} km² with {self.model_name()}...")
         self.fig.canvas.draw()  # show the message before the long computation
         self.fig.canvas.flush_events()
         if self.model is None:
-            self.model, self.device = load_model()
+            self.model, self.device = load_model(self.model_files[self.model_index])
         # The model was trained on images averaged down to RESOLUTION.
         image, transform = self.read_tiles(x0, y0, x1, y1, RESOLUTION, Resampling.average)
         classes = predict_image(self.model, self.device, image)
@@ -364,7 +391,8 @@ class AerialViewer:
         self.legend = self.ax.legend(handles=class_legend(shares), loc="upper right",
                                      title="Prediction", framealpha=0.8)
         self.show_detection(True)
-        self.set_status(f"Detected on {area / 1e6:.2f} km²: {shares[1]:.0%} plantable")
+        self.set_status(f"Detected on {area / 1e6:.2f} km² with {self.model_name()}: "
+                        f"{shares[1]:.0%} plantable")
         print(self.status)
 
     def export(self, _event=None):
