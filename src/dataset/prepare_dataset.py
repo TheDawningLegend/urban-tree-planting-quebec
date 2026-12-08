@@ -236,9 +236,9 @@ def own_grid(sources, crs):
 
 
 def flight_sources(flight):
-    """({path: bounds}, crs) of the image files (GeoTIFF or JPEG2000) of `flight`."""
+    """({path: bounds}, crs) of the GeoTIFF tiles of `flight`."""
     sources, crs = {}, None
-    for path in sorted(p for p in FLIGHTS[flight]["dir"].glob("*") if p.suffix in (".tif", ".jp2")):
+    for path in sorted(FLIGHTS[flight]["dir"].glob("*.tif")):
         with rasterio.open(path) as src:
             sources[path], crs = src.bounds, src.crs
     return sources, crs
