@@ -14,10 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # src/, for the shared modules
 
-import numpy as np
-import rasterio
 import requests
-from rasterio.windows import Window
 from shapely.geometry import Polygon, box, shape
 from shapely.ops import unary_union
 
@@ -96,38 +93,11 @@ def flight_tiles(session, flight):
     """
     info = FLIGHTS[flight]
     area = box(*info["area"]) if "area" in info else city_boundary(session)
-    tiles = city_tiles(session, area, info["project"], info.get("format", FORMAT))
+    tiles = city_tiles(session, area, info["project"])
     if "locations" in info:
         # MOS_20_248-5360_20CM_F07 -> 248-5360, MOS_18_21E05_NO_20CM_F07 -> 21E05_NO
         tiles = [t for t in tiles if "_".join(t["NOM_FICHIER"].split("_")[2:-2]) in info["locations"]]
     return tiles
-
-
-def to_geotiff(jp2, tif, block=4096):
-    """Convert a JPEG2000 tile to a tiled GeoTIFF, one window at a time.
-
-    Reading 1 km squares straight from the JPEG2000 decodes it over and over
-    and can run out of memory. The RGB bands are kept, set to 0 where the
-    alpha band marks no data, as for the GeoTIFF flights.
-    """
-    tmp = tif.with_name(tif.name + ".part")
-    with rasterio.Env(GDAL_CACHEMAX=256), rasterio.open(jp2) as src:
-        profile = dict(driver="GTiff", width=src.width, height=src.height, count=3, dtype="uint8",
-                       crs=src.crs, transform=src.transform, tiled=True, blockxsize=512,
-                       blockysize=512, compress="deflate", predictor=2, bigtiff="yes")
-        with rasterio.open(tmp, "w", **profile) as dst:
-            for row in range(0, src.height, block):
-                for col in range(0, src.width, block):
-                    window = Window(col, row, min(block, src.width - col), min(block, src.height - row))
-                    image = src.read(window=window)
-                    rgb = image[:3]
-                    if src.count == 4:
-                        rgb = np.where(image[3] > 0, rgb, 0).astype(np.uint8)
-                    dst.write(rgb, window=window)
-                print(f"  {jp2.name}: {min(row + block, src.height) / src.height:.0%} converted", end="\r")
-    print()
-    tmp.replace(tif)
-    jp2.unlink()
 
 
 def download_imagery(flight="2021_CMQ"):
@@ -138,8 +108,8 @@ def download_imagery(flight="2021_CMQ"):
         raise SystemExit(f"No {FORMAT} tiles of project {project!r} intersect the city.")
     dest.mkdir(parents=True, exist_ok=True)
 
-    def path_of(tile):  # JPEG2000 tiles are kept as GeoTIFF (see to_geotiff)
-        return (dest / Path(tile["TELECHARGEMENT_FICHIER"]).name).with_suffix(".tif")
+    def path_of(tile):
+        return dest / Path(tile["TELECHARGEMENT_FICHIER"]).name
 
     missing = [t for t in tiles if not path_of(t).exists()]
     needed_gb = sum(size_mb(t) for t in missing) / 1000
@@ -157,19 +127,14 @@ def download_imagery(flight="2021_CMQ"):
         if path.exists():
             print(f"{label}: already downloaded, skipping")
             continue
-        download = dest / Path(tile["TELECHARGEMENT_FICHIER"]).name
-        if not download.exists():
-            print(f"{label}: downloading {tile['TAILLE_FICHIER']}")
-            tmp = download.with_name(download.name + ".part")
-            with session.get(tile["TELECHARGEMENT_FICHIER"], stream=True, timeout=60) as r:
-                r.raise_for_status()
-                with open(tmp, "wb") as f:
-                    for chunk in r.iter_content(chunk_size=1 << 20):
-                        f.write(chunk)
-            tmp.replace(download)
-        if download != path:
-            print(f"{label}: converting to GeoTIFF")
-            to_geotiff(download, path)
+        print(f"{label}: downloading {tile['TAILLE_FICHIER']}")
+        tmp = path.with_name(path.name + ".part")
+        with session.get(tile["TELECHARGEMENT_FICHIER"], stream=True, timeout=60) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1 << 20):
+                    f.write(chunk)
+        tmp.replace(path)
 
 
 if __name__ == "__main__":
