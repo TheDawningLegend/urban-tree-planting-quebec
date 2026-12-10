@@ -167,6 +167,7 @@ a { color: var(--accent); }
         <p id="data-source"></p>
         <p id="model-source"></p>
         <p>Le modèle classe les usages du sol. Les valeurs de PM2,5 proviennent des capteurs associés aux sous-zones. La moyenne et la médiane utilisent les capteurs de la grande zone.</p>
+        <p>La catégorie « Commercial / touristique · autres usages » comprend aussi d’autres activités, dont l’extraction. Les secteurs « Usage indéterminé » correspondent aux surfaces sans classe attribuée.</p>
         <ul id="source-list" class="source-list"></ul>
       </details>
     </aside>
@@ -204,7 +205,7 @@ async function startMap() {
     commercial: {label: "Commercial", color: "#9c5b38"},
     institutionnel: {label: "Institutionnel", color: "#825576"},
     naturel: {label: "Naturel", color: "#628941"},
-    autre: {label: "Autre usage", color: "#746653"},
+    autre: {label: "Commercial / touristique · autres usages", color: "#746653"},
     eau: {label: "Eau", color: "#3a7397"},
     inconnu: {label: "Usage indéterminé", color: "#68776f"},
     route: {label: "Route", color: "#59646e"},

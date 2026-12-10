@@ -135,9 +135,12 @@ def geography(pdf, stats):
     p.y += 1.3
     p.paragraph("La classe industrielle reste exploratoire. Le score affiché au clic est un score de vote du modèle. Après validation, le modèle final a été réentraîné sur l’ensemble des polygones étiquetés.")
     p.section("Des contours qui suivent les polygones du terrain")
-    p.paragraph("Les polygones de même classe sont regroupés dans leur quartier, puis limités à Québec. Les contours sont simplifiés à 2 m pour la lecture. L’eau reprend la géométrie hydrographique municipale. La carte permet de colorer les usages ou les PM2,5.")
+    p.paragraph("Les polygones de même classe sont regroupés dans leur quartier, puis limités à Québec. Les contours sont simplifiés à 2 m. L’eau reprend l’hydrographie municipale. Le libellé commercial / touristique désigne le groupe des autres usages, qui comprend aussi d’autres types de terrains.")
     p.line("GitHub · scripts d’apprentissage et d’imagerie de main", TEAL,
            f"https://github.com/TheDawningLegend/urban-tree-planting-quebec/tree/{model['main_commit']}")
+    for key in ("usages", "voirie", "batiments"):
+        source = stats["sources"][key]
+        p.line(f"{source['name']}  ·  {source['license']}", TEAL, source["url"])
     p.save(pdf)
 
 
@@ -151,11 +154,11 @@ def limitations(pdf, stats):
     example_diagram(p)
     p.section("Lecture et portée des valeurs")
     p.paragraph(f"Source PM2,5 · {stats['source']}. Grandes zones permet de choisir la moyenne ou la médiane des capteurs locaux. La fiche d’une sous-zone affiche le capteur et la distance. La plantation est réservée à la suite du projet.")
+    p.paragraph("L’export GeoJSON WGS84 regroupe les zones, les routes et les capteurs pour de futures jointures géographiques avec la canopée.")
     p.line("py -3.9 data/v2.2T/generer_carte_v2.py", TEAL)
-    p.section("Sources")
-    for source in stats["sources"].values():
-        if source["name"].endswith("World Street Map"):
-            continue
+    p.section("Sources des mesures et limites")
+    for key in ("pm25", "limites", "quartiers"):
+        source = stats["sources"][key]
         license_text = f"  ·  {source['license']}" if source.get("license") else ""
         p.line(source["name"] + license_text, TEAL, source["url"])
     p.save(pdf)

@@ -25,6 +25,7 @@ INPUTS = ROOT / "data" / "pm25"
 DEFAULT_AREAS = ROOT / "figures" / "quebec_polygones_ml_v2.geojson.gz"
 USES = {"residentiel", "industriel", "autre"}
 CLASSES = ("eau", "industriel", "residentiel", "autre")
+DISPLAY_LABELS = {**LABELS, "autre": "Zone commerciale / touristique"}
 GEOMETRY_PRECISION_M = 0.25
 SIMPLIFY_M = 2
 
@@ -240,7 +241,7 @@ def build_zones(terrain, stations):
     for area, geometry in terrain.regions:
         kind, district = area["kind"], area["district"]
         zone_id = f"{kind}:{district}"
-        label = f"{LABELS[kind]} {district}" if district else LABELS[kind]
+        label = f"{DISPLAY_LABELS[kind]} {district}" if district else DISPLAY_LABELS[kind]
         same_kind = eligible[kind]
         local = [donor for donor in same_kind if donor["district"] == district]
         values = [donor["pm25"] for donor in local]

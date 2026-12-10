@@ -24,13 +24,14 @@ if importlib.util.find_spec("shapely") is None and local_dependencies.is_dir():
 
 from generer_carte_pm25 import preprocess, station_input, write_text_atomic
 from pm25_spatial import load_spatial
-from polygones_ml import DEFAULT_AREAS, build_zones, load_terrain
+from polygones_ml import DEFAULT_AREAS, build_zones, load_terrain, write_gzip
 from routes import RoadNetwork
 from zones import load_terrain as load_reference_usage
 
 
 MAP_OUTPUT = FIGURES / "carte_pm25_quebec_v2.html"
 STATS_OUTPUT = VERSION / "resultats_v2.json"
+DATA_OUTPUT = FIGURES / "donnees_pm25_quebec_v2.geojson.gz"
 MAIN_COMMIT = "7a6b6210eedbfe69174bc1c2960fd2d5bbb2f67e"
 PREVIOUS_OUTPUTS = {
     FIGURES / "carte_capteurs.html", FIGURES / "carte_pm25_quebec.html",
@@ -122,6 +123,32 @@ def coverage_summary(off_road, anchor_sites, road_features):
     }
 
 
+def spatial_export(data):
+    """Expose map geometry and values in a single WGS84 GeoJSON collection."""
+    features = [{"type": "Feature", "id": "limite_municipale:quebec", "geometry": data["boundary"],
+                 "properties": {"couche": "limite_municipale", "nom": "Ville de Québec"}}]
+    groups = (("grandes_zones", data["large_zones"]), ("sous_zones", data["zones"]), ("routes", data["roads"]))
+    for layer, group in groups:
+        for feature in group["features"]:
+            properties = feature["properties"]
+            identifier = properties.get("subzone_id") or properties["zone_id"]
+            features.append({**feature, "id": f"{layer}:{identifier}",
+                             "properties": {**properties, "couche": layer, "annee": 2025}})
+    for station in data["stations"]:
+        features.append({"type": "Feature", "id": f"capteurs:{station['station_id']}",
+                         "geometry": {"type": "Point", "coordinates": [station["lon"], station["lat"]]},
+                         "properties": {**station, "couche": "capteurs", "annee": 2025}})
+    return {
+        "type": "FeatureCollection", "name": "pm25_quebec_v2", "features": features,
+        "metadata": {
+            "coordonnees": "WGS84, longitude puis latitude", "unite_pm25": "µg/m³", "annee_pm25": 2025,
+            "signification_autre": "Libellé commercial / touristique pour le groupe des autres usages, qui inclut aussi d’autres types de terrain.",
+            "valeur_manquante": "null indique l’absence d’estimation ou de statistique locale.",
+            "stats": data["stats"],
+        },
+    }
+
+
 def generate(args):
     boundary = load_spatial(args.limites)
     network = RoadNetwork.load(args.voirie)
@@ -172,8 +199,10 @@ def generate(args):
             raise ValueError(f"Le gabarit doit contenir une occurrence de {token}.")
         template = template.replace(token, replacement)
     write_text_atomic(args.stats, json.dumps(stats, ensure_ascii=False, allow_nan=False, indent=2))
+    write_gzip(args.donnees, spatial_export(data))
     write_text_atomic(args.sortie, template)
     print(f"{args.sortie} | {len(active)} capteurs retenus | {stats['large_zones']} grandes zones | {stats['road_axes']} axes")
+    print(f"Données géographiques : {args.donnees}")
     return stats
 
 
@@ -193,11 +222,14 @@ def main():
     parser.add_argument("--rscript", type=Path, help="chemin de Rscript, si nécessaire")
     parser.add_argument("--sortie", type=Path, default=MAP_OUTPUT)
     parser.add_argument("--stats", type=Path, default=STATS_OUTPUT)
+    parser.add_argument("--donnees", type=Path, default=DATA_OUTPUT, help="export GeoJSON compressé des données de la carte")
     args = parser.parse_args()
     try:
-        outputs = {args.sortie.resolve(), args.stats.resolve()}
-        if outputs & {path.resolve() for path in PREVIOUS_OUTPUTS} or len(outputs) != 2:
-            raise ValueError("Choisissez deux chemins de sortie propres à la V2.")
+        outputs = {args.sortie.resolve(), args.stats.resolve(), args.donnees.resolve()}
+        inputs = {args.limites, args.voirie, args.terrain, args.usages_capteurs, args.mesures_ml,
+                  args.archive, args.rds, args.journees} - {None}
+        if outputs & {path.resolve() for path in PREVIOUS_OUTPUTS | inputs} or len(outputs) != 3:
+            raise ValueError("Choisissez trois chemins de sortie distincts des entrées et des fichiers précédents.")
         if args.retraiter:
             preprocess(args.rscript)
         generate(args)
