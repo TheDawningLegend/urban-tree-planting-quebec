@@ -237,6 +237,18 @@ data/**
 !/data/v2.2T/modèle/classifieur_usages.joblib
 !/data/v2.2T/requirements-ml.txt
 !/data/v2.2T/vendor/leaflet.*
+!/data/v3.T/*.py
+!/data/v3.T/*.html
+!/data/v3.T/README.md
+!/data/v3.T/resultats_v3.json
+!/data/v3.T/modèle/*.py
+!/data/v3.T/modèle/*.json
+!/data/v3.T/modèle/*.gz
+!/data/v3.T/modèle/*.joblib
+!/data/v4.T/*.py
+!/data/v4.T/README.md
+!/data/v4.T/resultats_v4.json
+!/data/v4.T/modèle/*.py
 
 # Claude Code
 .claude/

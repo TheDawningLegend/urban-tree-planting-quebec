@@ -1,0 +1,466 @@
+{
+  "source": "Agrégats annuels imputés de carte_capteurs.html",
+  "sources": {
+    "pm25": {
+      "name": "RevolvAir · PM2,5 2025",
+      "url": "https://revolvair.org/",
+      "license": "CC BY-NC-SA 4.0"
+    },
+    "limites": {
+      "name": "Ville de Québec · Arrondissements",
+      "url": "https://www.donneesquebec.ca/recherche/dataset/5ddf584d-b73d-4cd7-b203-28c3b5364d66",
+      "license": "CC BY 4.0"
+    },
+    "quartiers": {
+      "name": "Ville de Québec · Quartiers",
+      "url": "https://www.donneesquebec.ca/recherche/dataset/vque_9",
+      "license": "CC BY 4.0"
+    },
+    "usages": {
+      "name": "Ville de Québec · Utilisation du sol",
+      "url": "https://www.donneesquebec.ca/recherche/dataset/vque_54",
+      "license": "CC BY 4.0"
+    },
+    "voirie": {
+      "name": "Ville de Québec · Voies publiques",
+      "url": "https://www.donneesquebec.ca/recherche/dataset/vque_18",
+      "license": "CC BY 4.0"
+    },
+    "batiments": {
+      "name": "Ville de Québec · Empreintes des bâtiments",
+      "url": "https://www.donneesquebec.ca/recherche/dataset/empreintes-des-batiments",
+      "license": "CC BY 4.0"
+    },
+    "fond": {
+      "name": "Esri · World Street Map",
+      "url": "https://www.arcgis.com/home/item.html?id=3b93337983e9436f8db950e38a8629af"
+    },
+    "affectations": {
+      "name": "Ville de Québec · Grandes affectations du territoire",
+      "url": "https://www.donneesquebec.ca/recherche/dataset/grandes-affectations-du-territoire",
+      "license": "CC BY 4.0"
+    }
+  },
+  "all_stations": 106,
+  "municipal_stations": 99,
+  "retained_stations": 25,
+  "anchors_by_use": {
+    "route": 6,
+    "residentiel": 7,
+    "inconnu": 6,
+    "autre": 6
+  },
+  "large_zones": 162,
+  "zones_by_use": {
+    "autre": 36,
+    "eau": 24,
+    "inconnu": 36,
+    "industriel": 30,
+    "residentiel": 36
+  },
+  "zones_local_by_use": {
+    "autre": 6,
+    "eau": 0,
+    "inconnu": 0,
+    "industriel": 0,
+    "residentiel": 2
+  },
+  "zones_split_by_use": {
+    "autre": 0,
+    "eau": 0,
+    "inconnu": 0,
+    "industriel": 0,
+    "residentiel": 2
+  },
+  "road_axes": 5279,
+  "road_axes_anchored": 6,
+  "road_axes_shared": 0,
+  "road_features": 5279,
+  "road_axes_no_anchor": 5273,
+  "road_named_example": {
+    "kind": "road",
+    "zone_id": "R32-1",
+    "zone_name": "Zone routière · 18e Rue",
+    "road_id": 32,
+    "road_component_id": "R32-1",
+    "road_name": "18e Rue",
+    "mean": 6.445223856318121,
+    "median": 6.445223856318121,
+    "station_count": 1,
+    "zone_anchor_ids": [
+      177
+    ],
+    "zone_length_m": 2321.5,
+    "major": true,
+    "subzone_id": "R32-1:177",
+    "subzone_name": "Zone routière · 18e Rue – capteur 177",
+    "anchor_id": 177,
+    "anchor_ids": [
+      177
+    ],
+    "pm25": 6.445223856318121,
+    "coverage": "assumed",
+    "road_association": "proximité d’un axe classé",
+    "road_distance_m": 16.6,
+    "max_anchor_distance_m": 1948.1,
+    "traced_length_m": 2321.5,
+    "support": "axe_routier",
+    "land_use": "route"
+  },
+  "pm25_range": [
+    3.690020619563543,
+    9.040713036692349
+  ],
+  "validation": {
+    "residentiel": {
+      "sites": 7,
+      "evaluated": 7,
+      "local": 7,
+      "mae_nearest": 1.4324493423733853,
+      "mae_median": 0.9465981425689981,
+      "mae_local": 1.4324493423733853
+    },
+    "industriel": {
+      "sites": 0,
+      "evaluated": 0,
+      "local": 0,
+      "mae_nearest": null,
+      "mae_median": null,
+      "mae_local": null
+    },
+    "autre": {
+      "sites": 6,
+      "evaluated": 6,
+      "local": 0,
+      "mae_nearest": 1.0371812653021573,
+      "mae_median": 1.9581564152669946,
+      "mae_local": null
+    }
+  },
+  "zone_support": {
+    "aucun_capteur_compatible": 30,
+    "extrapolation_hors_zone": 64,
+    "usage_non_estime": 60,
+    "local": 8
+  },
+  "subzones_with_reference": 126,
+  "extrapolated_zones_split": 38,
+  "example_zone": {
+    "id": "residentiel:10",
+    "label": "Zone résidentielle 10",
+    "station_ids": [
+      174,
+      181,
+      193,
+      425
+    ],
+    "subzone_count": 4,
+    "kind": "residentiel",
+    "district": 10,
+    "district_name": "Vieux-Limoilou",
+    "parcel_count": 2296,
+    "land_confidence": 0.864,
+    "zone_id": "residentiel:10",
+    "zone_name": "Zone résidentielle 10",
+    "land_use": "residentiel",
+    "station_count": 4,
+    "local_station_ids": [
+      174,
+      181,
+      193,
+      425
+    ],
+    "mean": 5.738608604529893,
+    "median": 5.991487979879608,
+    "area_m2": 739389,
+    "support": "local"
+  },
+  "model": {
+    "name": "ExtraTrees, usages du sol et affectations municipales",
+    "macro_f1": 0.7542266169620228,
+    "evaluation": {
+      "modele": {
+        "exactitude": 0.9725935401343141,
+        "exactitude_equilibree": 0.8321932748983191,
+        "f1_macro": 0.7542266169620228,
+        "par_classe": {
+          "autre": {
+            "precision": 0.9142581888246628,
+            "recall": 0.8854676930254257,
+            "f1-score": 0.8996326578978552,
+            "support": 4287.0
+          },
+          "industriel": {
+            "precision": 0.26903553299492383,
+            "recall": 0.6235294117647059,
+            "f1-score": 0.375886524822695,
+            "support": 85.0
+          },
+          "residentiel": {
+            "precision": 0.9867389770067977,
+            "recall": 0.9875827199048256,
+            "f1-score": 0.9871606681655177,
+            "support": 26898.0
+          }
+        },
+        "confusion": [
+          [
+            3796,
+            144,
+            347
+          ],
+          [
+            22,
+            53,
+            10
+          ],
+          [
+            334,
+            0,
+            26564
+          ]
+        ]
+      }
+    }
+  },
+  "industrie_v3": {
+    "modele": "Extra Trees supervisé, même paramétrage et même découpage spatial qu'en V2",
+    "variables": [
+      "log_aire_parcelle",
+      "log_perimetre_parcelle",
+      "compacite_parcelle",
+      "remplissage_enveloppe",
+      "allongement_parcelle",
+      "sommets_par_100_m",
+      "parcelles_100_m",
+      "parcelles_250_m",
+      "log_distance_voie",
+      "densite_voie_100_m",
+      "densite_voie_250_m",
+      "log_distance_artere",
+      "densite_artere_100_m",
+      "densite_artere_250_m",
+      "batiments_parcelle",
+      "log_aire_batie_parcelle",
+      "log_aire_batiment_max",
+      "part_batie_parcelle",
+      "batiments_100_m",
+      "batiments_250_m",
+      "point_dans_affectation_IC",
+      "log_distance_affectation_IC",
+      "part_parcelle_affectation_IC",
+      "point_dans_affectation_ZP",
+      "log_distance_affectation_ZP"
+    ],
+    "variables_affectations": [
+      "point_dans_affectation_IC",
+      "log_distance_affectation_IC",
+      "part_parcelle_affectation_IC",
+      "point_dans_affectation_ZP",
+      "log_distance_affectation_ZP"
+    ],
+    "classes": [
+      "autre",
+      "industriel",
+      "residentiel"
+    ],
+    "evaluation": {
+      "bloc_m": 1500,
+      "blocs_entrainement": 234,
+      "blocs_test": 60,
+      "n_entrainement": 128123,
+      "n_test": 31270,
+      "reference_v2": {
+        "exactitude": 0.9718580108730412,
+        "exactitude_equilibree": 0.7885276795649713,
+        "f1_macro": 0.7454365760609546,
+        "par_classe": {
+          "autre": {
+            "precision": 0.9052433576299083,
+            "recall": 0.8980639141590856,
+            "f1-score": 0.9016393442622951,
+            "support": 4287.0
+          },
+          "industriel": {
+            "precision": 0.2733333333333333,
+            "recall": 0.4823529411764706,
+            "f1-score": 0.34893617021276596,
+            "support": 85.0
+          },
+          "residentiel": {
+            "precision": 0.9863028994677485,
+            "recall": 0.9851661833593576,
+            "f1-score": 0.9857342137078025,
+            "support": 26898.0
+          }
+        },
+        "confusion": [
+          [
+            3850,
+            86,
+            351
+          ],
+          [
+            27,
+            41,
+            17
+          ],
+          [
+            376,
+            23,
+            26499
+          ]
+        ]
+      },
+      "modele_v3": {
+        "exactitude": 0.9725935401343141,
+        "exactitude_equilibree": 0.8321932748983191,
+        "f1_macro": 0.7542266169620228,
+        "par_classe": {
+          "autre": {
+            "precision": 0.9142581888246628,
+            "recall": 0.8854676930254257,
+            "f1-score": 0.8996326578978552,
+            "support": 4287.0
+          },
+          "industriel": {
+            "precision": 0.26903553299492383,
+            "recall": 0.6235294117647059,
+            "f1-score": 0.375886524822695,
+            "support": 85.0
+          },
+          "residentiel": {
+            "precision": 0.9867389770067977,
+            "recall": 0.9875827199048256,
+            "f1-score": 0.9871606681655177,
+            "support": 26898.0
+          }
+        },
+        "confusion": [
+          [
+            3796,
+            144,
+            347
+          ],
+          [
+            22,
+            53,
+            10
+          ],
+          [
+            334,
+            0,
+            26564
+          ]
+        ]
+      },
+      "importance_indice_gini": {
+        "log_aire_parcelle": 0.04650797720484401,
+        "log_perimetre_parcelle": 0.03739972453326232,
+        "compacite_parcelle": 0.05551392465798535,
+        "remplissage_enveloppe": 0.021140677265817268,
+        "allongement_parcelle": 0.0031161902805149455,
+        "sommets_par_100_m": 0.0015393870402108075,
+        "parcelles_100_m": 0.040788188807625914,
+        "parcelles_250_m": 0.03578602159462691,
+        "log_distance_voie": 0.012091538002588479,
+        "densite_voie_100_m": 0.007065449027191132,
+        "densite_voie_250_m": 0.013433171912324697,
+        "log_distance_artere": 0.007541777427874906,
+        "densite_artere_100_m": 0.007310497845281341,
+        "densite_artere_250_m": 0.00540203259546205,
+        "batiments_parcelle": 0.016749919203794147,
+        "log_aire_batie_parcelle": 0.1939569090547372,
+        "log_aire_batiment_max": 0.1951658355310724,
+        "part_batie_parcelle": 0.08929660869062062,
+        "batiments_100_m": 0.07603390857643401,
+        "batiments_250_m": 0.03755745136502787,
+        "point_dans_affectation_IC": 0.03249804235803783,
+        "log_distance_affectation_IC": 0.027649571807141598,
+        "part_parcelle_affectation_IC": 0.03169326848881221,
+        "point_dans_affectation_ZP": 2.3038998227216197e-05,
+        "log_distance_affectation_ZP": 0.004738887730484834
+      }
+    },
+    "cartographie": {
+      "parcelles_exploitables": 161528,
+      "industrielles_confirmees": 460,
+      "contours_industriels_exportes": 374,
+      "industrielles_estimees": 0,
+      "parcelles_sans_code_usage": 0,
+      "regle_industrie": "Le code I confirme le contour; l'industrie est prédictible sur les parcelles sans code.",
+      "regle_usages_non_industriels": "Résidentiel et autre: meilleur vote compatible avec l'usage industriel connu.",
+      "perimetre_contours_exportes": "Ville de Québec, union des arrondissements"
+    },
+    "sources": {
+      "utilisation_du_sol": {
+        "titre": "Ville de Québec · Utilisation du sol",
+        "url": "https://www.donneesquebec.ca/recherche/dataset/vque_54",
+        "code_industriel": "I",
+        "licence": "CC BY 4.0",
+        "sha256": "c6b7bf9a7bc67a5940bbb5b8d8e9f3c01fb3c067b21e06eeef94bd6a866c8284",
+        "perimetre_apprentissage": "Polygones d’utilisation du sol fournis dans l’archive, y compris hors ville."
+      },
+      "affectations": {
+        "titre": "Ville de Québec · Grandes affectations du territoire",
+        "url": "https://www.donneesquebec.ca/recherche/dataset/grandes-affectations-du-territoire",
+        "telechargement_shp": "https://www.donneesquebec.ca/recherche/dataset/ec849ced-33e2-48b2-870f-892fb303d7a8/resource/db15b37c-6eda-4a4b-8f91-906d8a2f0a84/download/vdq-schemagrandeaffectation.zip",
+        "licence": "CC BY 4.0",
+        "octets": 7765471,
+        "sha256": "32e827fe73a00fa328023cf9ac37493548a4520a08991aa922fdef504c094273",
+        "categories": {
+          "IC": "Industrie et commerce",
+          "ZP": "Équipement majeur - Zone portuaire"
+        },
+        "n_polygones_en_vigueur": {
+          "IC": 169,
+          "ZP": 6
+        }
+      }
+    }
+  },
+  "routes_v3": {
+    "road_contact_tolerance_m": 4,
+    "quartier_proximity_m": 30,
+    "measured_road_stations": 6,
+    "quartiers_with_non_road_observations": 8,
+    "eligible_local_components": 4456,
+    "estimated_local_components": 86,
+    "missing_road_only": 901,
+    "missing_quartier_only": 57,
+    "missing_both": 3412
+  },
+  "road_network": {
+    "named_road_groups": 4952,
+    "road_groups": 4952,
+    "road_components": 5279,
+    "covered_road_components": 6,
+    "multi_anchor_components": 0,
+    "anchored_station_count": 6,
+    "total_road_length_m": 2918795,
+    "covered_road_length_m": 26740
+  },
+  "sous_zones_v3": 216,
+  "raffinement_v4": {
+    "distance_protection_m": 700,
+    "largeur_bande_m": 700,
+    "max_plus_proche_capteur_limoilou_m": 687.725,
+    "capteurs_limoilou_positions_distinctes": 20,
+    "capteurs_conserves": 25,
+    "sous_zones_v3": 216,
+    "entites_v4": 317,
+    "secteurs_melanges": 155,
+    "sous_zones_v3_raffinees": 109,
+    "sous_zones_locales_raffinees": 3,
+    "sous_zones_avec_industrie_voisine_sans_pm": 52,
+    "entites_par_raffinement": {
+      "aucune_estimation_v3": 82,
+      "aucune_voisine_mesuree": 3,
+      "distance_capteur_protegee": 2,
+      "melange_voisine": 155,
+      "mesure_conservee": 12,
+      "quartier_limoilou_protege": 11,
+      "valeur_v3_conservee": 52
+    }
+  }
+}
