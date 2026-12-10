@@ -10,3 +10,7 @@ The PM2.5 analysis (`src/download_traitement_pm25.R`, then `src/modele_pm25.R`) 
 3. Run the R scripts from the repository root. Daily ECCC weather is downloaded automatically into `data/meteo/` (CSV + RDS), and the final dataset is written to `data/pm25/pm25.rds`.
 
 Data supplied by [RevolvAir.org](https://revolvair.org) · [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/deed.en). Source: RevolvAir 2025 export, 30-minute means. Changes: quality control, outlier removal, daily means, grouping of nearby sensors and a merge with ECCC weather (see `src/download_traitement_pm25.R`). Weather data: Environment and Climate Change Canada.
+
+## Carte PM2,5 · v2.T
+
+Le [dossier v2.T](data/v2.T/README.md) décrit les contrôles appliqués et la commande pour régénérer la carte après le traitement des données.

@@ -1,0 +1,623 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PM2,5 à Québec · Carte V2</title>
+<style>
+__V22_LEAFLET_CSS__
+</style>
+<style>
+:root {
+  color-scheme: light;
+  --ink: #1c332e;
+  --muted: #586963;
+  --border: #dbe4dc;
+  --panel: #fff;
+  --paper: #f1f5ef;
+  --accent: #1d5e4b;
+  --accent-soft: #e3efe8;
+  --road: #59646e;
+  --residential: #476f62;
+  --industrial: #71528d;
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; color: var(--ink); font: 14px/1.55 system-ui, sans-serif; background: var(--paper); }
+button, select, input { font: inherit; }
+button, select { min-height: 34px; color: var(--ink); }
+button { cursor: pointer; }
+button:focus-visible, select:focus-visible, summary:focus-visible, input:focus-visible, a:focus-visible { outline: 3px solid #31866c; outline-offset: 3px; }
+button:disabled { cursor: default; }
+a { color: var(--accent); }
+.shell { margin: auto; max-width: 1920px; }
+.masthead { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--border); }
+.masthead h1 { margin: 0; font-size: clamp(19px, 3vw, 25px); letter-spacing: -.03em; line-height: 1.2; }
+.masthead p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+.mast-actions { display: flex; align-items: center; gap: 8px; }
+.button { border: 1px solid #c9d9ce; border-radius: 7px; background: #fff; padding: 6px 11px; white-space: nowrap; }
+.button:hover { background: var(--accent-soft); }
+.layout { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); grid-template-areas: "controls map"; height: calc(100dvh - 74px); min-height: 580px; }
+.controls { grid-area: controls; overflow: auto; border-right: 1px solid var(--border); background: var(--panel); }
+.section { padding: 15px 17px; border-bottom: 1px solid var(--border); }
+.section h2, .section summary { margin: 0 0 9px; font-size: 14px; font-weight: 680; }
+.section p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+.section summary { cursor: pointer; }
+.segmented { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border: 1px solid #d6e2d8; border-radius: 8px; background: #f0f5f0; }
+.segmented button { background: transparent; border: 1px solid transparent; font-weight: 620; border-radius: 5px; padding: 4px 8px; }
+.segmented button[aria-pressed="true"] { background: var(--accent); color: white; }
+.segmented button:not([aria-pressed="true"]):hover:not(:disabled) { background: #dcece2; }
+.segmented button:disabled { color: #738179; }
+.aggregation { margin-top: 11px; }
+.aggregation .group-title { display: block; margin-bottom: 5px; color: var(--muted); font-size: 12px; }
+.layer-options { display: grid; gap: 6px; }
+.layer-options label { display: flex; gap: 7px; align-items: center; width: fit-content; cursor: pointer; }
+.layer-options input { margin: 0; accent-color: var(--accent); }
+.opacity-control { display: grid; grid-template-columns: 1fr auto; gap: 3px 8px; margin-top: 12px; color: var(--muted); font-size: 12px; }
+.opacity-control input { grid-column: 1 / -1; width: 100%; margin: 2px 0; accent-color: var(--accent); cursor: pointer; }
+.color-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; font-size: 12px; color: var(--muted); }
+.color-choice select { max-width: 56%; padding: 3px 8px; border: 1px solid #cbd8cf; border-radius: 7px; background: #fff; }
+.legend-ramp { margin: 6px 0 3px; height: 12px; border: 1px solid #d0d7ce; border-radius: 4px; background: linear-gradient(90deg,#f8e3a8,#edaf61,#d16e48,#ab3e4b,#632a52); }
+.legend-ticks { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.legend-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 5px 12px; margin-top: 11px; font-size: 11px; }
+.legend-keys span { display: flex; align-items: center; gap: 6px; }
+.key { display: inline-block; min-width: 13px; width: 13px; height: 11px; border-radius: 2px; }
+.key.residential { border: 1px solid var(--residential); background: #c8dfd4; }
+.key.industrial { border: 1px solid var(--industrial); background: #e0d5e9; }
+.key.no-value { border: 1px dashed #849288; background: #eaede9; }
+.key.extrapolation { border: 1px dashed #9a5c56; background: #ebcfaa; }
+.key.road { height: 3px; background: var(--road); }
+.key.station { width: 10px; min-width: 10px; height: 10px; margin: 0 2px; border-radius: 50%; background: var(--accent); border: 2px solid #bddbc8; }
+#infos h2 { overflow-wrap: anywhere; }
+.info-value { margin: 4px 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; }
+.details-list { margin: 9px 0 0; display: grid; grid-template-columns: minmax(85px, .75fr) minmax(0, 1fr); gap: 5px 9px; font-size: 12px; }
+.details-list dt { color: var(--muted); }
+.details-list dd { margin: 0; font-weight: 580; overflow-wrap: anywhere; }
+.source-list { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
+.map-wrap { grid-area: map; position: relative; min-width: 0; min-height: 0; }
+#carte { width: 100%; height: 100%; background: #e9eee7; }
+#fonds { padding: 3px 8px; border: 1px solid #cbd8cf; border-radius: 7px; background: #fff; }
+.mode-fond { display: flex; align-items: center; gap: 6px; position: absolute; top: 10px; right: 10px; z-index: 650; border-radius: 8px; padding: 4px 6px; background: #fff; box-shadow: 0 1px 8px #163a261c; }
+.mode-fond label { margin-left: 3px; font-size: 12px; font-weight: 600; }
+.base-status { position: absolute; left: 12px; right: 12px; bottom: 38px; z-index: 650; width: fit-content; max-width: min(480px, calc(100% - 24px)); padding: 6px 9px; border-radius: 6px; background: #fffffff5; color: #424e47; box-shadow: 0 1px 8px #163a261c; font-size: 12px; }
+.leaflet-popup-content { color: var(--ink); min-width: 187px; }
+.popup-title { margin: 0 0 4px; font-weight: 730; font-size: 14px; overflow-wrap: anywhere; }
+.popup-value { font-weight: 695; font-size: 17px; }
+.popup-detail { margin: 5px 0 0; color: var(--muted); }
+.leaflet-popup-content p.popup-detail { margin: 5px 0; }
+.popup-fields { margin: 8px 0; display: grid; grid-template-columns: minmax(70px, .8fr) minmax(0, 1fr); gap: 4px 8px; }
+.popup-fields dt { color: var(--muted); }
+.popup-fields dd { margin: 0; font-weight: 560; overflow-wrap: anywhere; }
+.popup-more { display: none; }
+.map-error { position: absolute; z-index: 800; left: 12px; right: 12px; top: 64px; padding: 11px 14px; background: #fff5e2; border: 1px solid #ddd2ba; border-radius: 7px; }
+@media (max-width: 760px) {
+  .masthead { align-items: flex-start; gap: 10px; padding: 10px 12px; }
+  .mast-actions { gap: 4px; }
+  .mast-actions button { font-size: 12px; padding-inline: 7px; }
+  .layout { display: grid; height: auto; min-height: 0; grid-template-columns: 1fr; grid-template-areas: "map" "controls"; }
+  .map-wrap { height: clamp(400px, 67dvh, 690px); }
+  .controls { overflow: visible; border-top: 1px solid var(--border); border-right: 0; }
+  .popup-more { display: inline-block; margin-top: 4px; }
+}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="masthead">
+    <div><h1>PM2,5 à Québec</h1><p>Carte V2 · Usages du sol prédits et PM2,5 par capteur</p></div>
+    <div class="mast-actions"><button id="limoilou" class="button" type="button">Limoilou</button><button id="city" class="button" type="button">Ville entière</button></div>
+  </header>
+  <main class="layout">
+    <aside class="controls" aria-label="Réglages et détails de la carte">
+      <section class="section" aria-labelledby="affichage">
+        <h2 id="affichage">Affichage</h2>
+        <div class="segmented" role="group" aria-label="Découpage">
+          <button id="mode-sub" type="button" aria-pressed="true">Sous-zones</button>
+          <button id="mode-large" type="button" aria-pressed="false">Grandes zones</button>
+        </div>
+        <div class="aggregation" id="aggregation" hidden>
+          <span class="group-title">Valeur par grande zone</span>
+          <div class="segmented" role="group" aria-label="Valeur par grande zone">
+            <button id="agg-mean" type="button" aria-pressed="true">Moyenne</button>
+            <button id="agg-median" type="button" aria-pressed="false">Médiane</button>
+          </div>
+        </div>
+        <p id="mode-description">Valeur du capteur de référence par sous-zone.</p>
+        <div class="color-choice">
+          <label for="zone-color">Couleur des zones</label>
+          <select id="zone-color"><option value="pm25">PM2,5</option><option value="usage">Usage du sol</option></select>
+        </div>
+      </section>
+      <section class="section" aria-labelledby="layers-heading">
+        <h2 id="layers-heading">Couches</h2>
+        <div class="layer-options">
+          <label><input id="show-zones" type="checkbox" checked> Zones d’usage du sol</label>
+          <label><input id="show-roads" type="checkbox" checked> Zones routières</label>
+          <label><input id="show-stations" type="checkbox" checked> Capteurs retenus</label>
+          <label><input id="show-excluded" type="checkbox"> Capteurs écartés</label>
+        </div>
+        <div class="opacity-control">
+          <label for="zone-opacity">Opacité des zones</label><output id="zone-opacity-value" for="zone-opacity">47 %</output>
+          <input id="zone-opacity" type="range" min="0" max="100" value="47">
+        </div>
+      </section>
+      <section class="section" aria-labelledby="legend-heading">
+        <h2 id="legend-heading">PM2,5 · µg/m³</h2>
+        <div id="pm-legend">
+          <div class="legend-ramp" aria-hidden="true"></div><div id="legend-ticks" class="legend-ticks"></div>
+        </div>
+        <div id="usage-legend" class="legend-keys" hidden></div>
+        <div id="pm-legend-keys" class="legend-keys">
+          <span><i class="key residential" aria-hidden="true"></i>Résidentiel</span>
+          <span><i class="key industrial" aria-hidden="true"></i>Industriel</span>
+          <span><i class="key road" aria-hidden="true"></i>Route</span>
+          <span><i class="key station" aria-hidden="true"></i>Capteur retenu</span>
+          <span><i class="key no-value" aria-hidden="true"></i>Sans estimation</span>
+          <span><i class="key extrapolation" aria-hidden="true"></i>Extrapolation</span>
+        </div>
+      </section>
+      <section class="section" id="infos" aria-live="polite" aria-labelledby="info-title">
+        <h2 id="info-title">Détail de la sélection</h2>
+        <div id="info-value" class="info-value" hidden></div>
+        <p id="info-summary">Clique sur une zone, une route ou un capteur.</p>
+        <dl id="info-fields" class="details-list"></dl>
+      </section>
+      <details class="section">
+        <summary>Sources et lecture</summary>
+        <p id="data-source"></p>
+        <p id="model-source"></p>
+        <p>Le modèle classe les usages du sol. Les valeurs de PM2,5 proviennent des capteurs associés aux sous-zones. La moyenne et la médiane utilisent les capteurs de la grande zone.</p>
+        <ul id="source-list" class="source-list"></ul>
+      </details>
+    </aside>
+    <div class="map-wrap">
+      <div id="carte" aria-label="Carte interactive de Québec"></div>
+      <div class="mode-fond"><label for="fonds">Fond</label><select id="fonds"><option value="rues">Rues</option><option value="satellite">Satellite</option><option value="aucun">Sans fond web</option></select></div>
+      <div id="base-status" class="base-status" role="status" hidden></div>
+      <div id="map-error" class="map-error" role="alert" hidden></div>
+      <noscript><div class="map-error">Active JavaScript pour consulter la carte.</div></noscript>
+    </div>
+  </main>
+</div>
+<script id="donnees-v22" type="text/plain">__V22_DATA__</script>
+<script>
+__V22_LEAFLET_JS__
+</script>
+<script>
+"use strict";
+
+async function startMap() {
+  if (!window.L) throw new Error("Le moteur de carte n’a pas pu démarrer.");
+  if (!window.DecompressionStream) throw new Error("Ouvre ce fichier dans un navigateur récent.");
+  const get = id => document.getElementById(id);
+  const bytes = Uint8Array.from(atob(get("donnees-v22").textContent), character => character.charCodeAt(0));
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+  const data = await new Response(stream).json();
+  const stats = data.stats || {};
+  const features = collection => Array.isArray(collection) ? collection : collection?.features || [];
+  const collection = value => ({type: "FeatureCollection", features: features(value)});
+  const state = {mode: "sub", stat: "mean", color: "pm25", opacity: .47, selected: null};
+  const palette = ["#f8e3a8", "#edaf61", "#d16e48", "#ab3e4b", "#632a52"];
+  const landTypes = {
+    residentiel: {label: "Résidentiel ou mixte", color: "#476f62"},
+    industriel: {label: "Industriel", color: "#71528d"},
+    commercial: {label: "Commercial", color: "#9c5b38"},
+    institutionnel: {label: "Institutionnel", color: "#825576"},
+    naturel: {label: "Naturel", color: "#628941"},
+    autre: {label: "Autre usage", color: "#746653"},
+    eau: {label: "Eau", color: "#3a7397"},
+    inconnu: {label: "Usage indéterminé", color: "#68776f"},
+    route: {label: "Route", color: "#59646e"},
+  };
+  const stationById = new Map((data.stations || []).map(row => [String(row.station_id ?? row.id), row]));
+  const stationValue = row => row.pm25 ?? row.value ?? row.available_pm25;
+  const samples = [...stationById.values()].filter(row => !row.exclusion && row.retained !== false).map(stationValue).filter(Number.isFinite);
+  const min = samples.length ? Math.floor(Math.min(...samples)) : 0;
+  const max = samples.length ? Math.max(min + 1, Math.ceil(Math.max(...samples))) : 15;
+  const integer = new Intl.NumberFormat("fr-CA", {maximumFractionDigits: 0});
+  const decimal = new Intl.NumberFormat("fr-CA", {minimumFractionDigits: 0, maximumFractionDigits: 2});
+  const coordinate = new Intl.NumberFormat("fr-CA", {maximumFractionDigits: 6});
+  const number = value => Number.isFinite(value) ? decimal.format(value) : "—";
+  const pm = value => Number.isFinite(value) ? `${number(value)} µg/m³` : "Sans estimation";
+  const distance = value => Number.isFinite(value)
+    ? value >= 1000 ? `${number(value / 1000)} km` : `${integer.format(value)} m`
+    : "—";
+  const label = value => typeof value === "string" ? value.trim() : value;
+  const nonempty = value => value !== undefined && value !== null && value !== "";
+
+  function featureValue(props) {
+    if (state.mode === "sub") return props.pm25 ?? props.value;
+    return state.stat === "mean" ? props.mean ?? props.zone_mean : props.median ?? props.zone_median;
+  }
+
+  function color(value) {
+    if (!Number.isFinite(value)) return "#aab2a8";
+    const t = Math.max(0, Math.min(1, (value - min) / (max - min))) * (palette.length - 1);
+    const index = Math.min(palette.length - 2, Math.floor(t));
+    const ratio = t - index;
+    const a = palette[index].slice(1).match(/../g).map(x => parseInt(x, 16));
+    const b = palette[index + 1].slice(1).match(/../g).map(x => parseInt(x, 16));
+    return `rgb(${a.map((v, i) => Math.round(v + ratio * (b[i] - v))).join(",")})`;
+  }
+
+  function landKey(props) { return props.land_use ?? props.kind ?? props.land_class ?? props.classe ?? props.type ?? "inconnu"; }
+  function landUse(props) { return props.land_use_label ?? landTypes[landKey(props)]?.label ?? landKey(props); }
+  function landColor(props) { return landTypes[landKey(props)]?.color ?? landTypes.inconnu.color; }
+
+  function isExtrapolation(props) {
+    const support = props.support ?? props.coverage ?? props.support_status;
+    return support === "extrapolation_hors_zone";
+  }
+
+  function zoneName(props) { return props.zone_name ?? props.zone_label ?? props.large_zone_name ?? props.road_name ?? "Zone"; }
+  function subzoneName(props) { return props.subzone_name ?? props.subzone_label ?? props.label ?? zoneName(props); }
+  function anchorId(props) { return props.station_id ?? props.anchor_id ?? props.anchor_station_id; }
+  function stationName(id) { return stationById.get(String(id))?.name ?? String(id); }
+
+  function featureTitle(props) {
+    return state.mode === "sub" ? subzoneName(props) : zoneName(props);
+  }
+
+  function supportText(props, road) {
+    const value = featureValue(props);
+    const support = props.support ?? props.coverage ?? props.support_status;
+    if (state.mode === "large" && Number.isFinite(value)) return "Synthèse des capteurs de référence de la grande zone.";
+    if (Number.isFinite(value) && isExtrapolation(props)) return "Valeur reportée depuis un capteur de même usage situé hors de cette zone.";
+    if (!Number.isFinite(value)) {
+      if (road) return "Aucun capteur routier de référence sur cette composante.";
+      if (isExtrapolation(props)) return "Aucun capteur local. L’approximation de même usage est visible en mode Sous-zones.";
+      if (support === "aucun_capteur_compatible") return "Aucun capteur retenu de cet usage à Québec.";
+      return "Aucune valeur de référence pour cette zone.";
+    }
+    if (road) return "Valeur reportée le long de la route, jusqu’au partage avec un autre capteur.";
+    return "Valeur du capteur attribué à cette sous-zone.";
+  }
+
+  const map = L.map("carte", {preferCanvas: true, minZoom: 9, maxZoom: 19, zoomControl: true});
+  const pane = (name, order) => { const element = map.createPane(name); element.style.zIndex = order; return element; };
+  pane("features", 385);
+  pane("boundaries", 395).style.pointerEvents = "none";
+  const featureRenderer = L.canvas({pane: "features", padding: .25, tolerance: 1});
+  const boundaryRenderer = L.canvas({pane: "boundaries", padding: .25});
+  const zoningStyle = feature => {
+    const props = feature.properties || {};
+    const value = featureValue(props);
+    const byUsage = state.color === "usage";
+    const assumed = !byUsage && state.mode === "sub" && isExtrapolation(props);
+    const edge = landColor(props);
+    return {
+      color: assumed ? "#a35d50" : edge,
+      weight: state.mode === "sub" ? 1 : 1.6,
+      opacity: .68,
+      fillColor: byUsage || !Number.isFinite(value) ? edge : color(value),
+      fillOpacity: state.opacity * (byUsage ? 1 : Number.isFinite(value) ? assumed ? .65 : 1 : .23),
+      dashArray: assumed ? "4 3" : byUsage || Number.isFinite(value) ? null : "2 3"
+    };
+  };
+  const roadStyle = feature => {
+    const props = feature.properties || {};
+    const value = featureValue(props);
+    const supported = state.color === "pm25" && Number.isFinite(value);
+    return {color: supported ? color(value) : "#617080", opacity: supported ? .92 : .34,
+      weight: supported ? 5 : props.major ? 2.3 : 1.35, lineCap: "round", lineJoin: "round",
+      dashArray: supported || state.color === "usage" ? null : "2 3"};
+  };
+
+  const boundary = data.boundary ? L.geoJSON(data.boundary, {renderer: boundaryRenderer, interactive: false,
+    style: {fill: false, color: "#375b4e", weight: 2, opacity: .72}}).addTo(map) : null;
+  const subShapes = L.geoJSON(collection(data.zones), {renderer: featureRenderer, style: zoningStyle}).addTo(map);
+  const largeShapes = L.geoJSON(collection(data.large_zones), {renderer: featureRenderer, style: zoningStyle});
+  const activeShapes = () => state.mode === "large" ? largeShapes : subShapes;
+  const roads = L.geoJSON(collection(data.roads), {renderer: featureRenderer, style: roadStyle}).addTo(map);
+  const largeId = feature => feature.properties.zone_id ?? feature.properties.id;
+  const largeById = new Map(features(data.large_zones).map(feature => [largeId(feature), feature]));
+  const subzonesByZone = new Map();
+  for (const feature of features(data.zones)) {
+    const id = largeId(feature);
+    if (!subzonesByZone.has(id)) subzonesByZone.set(id, []);
+    subzonesByZone.get(id).push(feature);
+  }
+  const selectionOutline = L.geoJSON(null, {renderer: boundaryRenderer, interactive: false,
+    style: {fill: false, color: "#173d5a", weight: 3, opacity: .96}}).addTo(map);
+
+  const stations = L.layerGroup().addTo(map);
+  const excluded = L.layerGroup();
+  for (const [id, row] of stationById) {
+    const lon = row.lon ?? row.lng ?? row.long;
+    if (!Number.isFinite(row.lat) || !Number.isFinite(lon)) continue;
+    const rejected = Boolean(row.exclusion || row.retained === false || row.retenue === false || row.usable === false);
+    const marker = L.circleMarker([row.lat, lon], {renderer: featureRenderer, radius: rejected ? 4.5 : 6,
+      color: rejected ? "#666b67" : "#153d35", weight: 1.6, fillColor: rejected ? "#f2f2e8" : "#296452", fillOpacity: .97});
+    marker.bindTooltip(textNode("span", row.name || `Capteur ${id}`), {sticky: true});
+    marker.on("click", event => select({kind: "station", row, id, position: event.latlng}));
+    (rejected ? excluded : stations).addLayer(marker);
+  }
+
+  for (const layer of [subShapes, largeShapes]) {
+    layer.on("click", event => select({kind: "zone", feature: event.layer.feature, props: event.layer.feature.properties, position: event.latlng}));
+  }
+  roads.on("click", event => select({kind: "road", feature: event.layer.feature, props: event.layer.feature.properties, position: event.latlng}));
+
+  function selectedInfo(selection) {
+    if (selection.kind === "station") {
+      const {row, id} = selection;
+      const rejected = row.exclusion || (row.retained === false ? "Exclu des capteurs de référence" : null);
+      const observed = stationValue(row);
+      const coverage = row.coverage;
+      return {title: `Capteur ${id} · ${row.name || "Québec"}`, value: pm(observed),
+        summary: rejected ? "Capteur écarté du calcul des zones." : "Valeur issue du traitement des données du capteur.",
+        fields: [
+          ["Type", row.type ?? row.type_instrument], ["Contexte de référence", landUse({land_use: row.context})],
+          ["Usage prédit du sol", row.land_use_model ? landUse({land_use: row.land_use_model}) : null],
+          ["Route associée", row.road_name], ["Données valides", Number.isFinite(row.days) ? `${integer.format(row.days)} jours` : null],
+          ["Association routière", row.road_association],
+          ["Couverture", Number.isFinite(coverage) ? `${number(100 * coverage)} %` : null],
+          [row.daily_max === undefined ? "Moyenne nettoyée" : "Médiane quotidienne", Number.isFinite(row.alternative) ? pm(row.alternative) : null],
+          ["Part imputée", Number.isFinite(row.imputed) ? `${number(100 * row.imputed)} %` : null],
+          ["Maximum journalier", Number.isFinite(row.daily_max) ? pm(row.daily_max) : null],
+          ["Signalements", row.quality_notes], ["Motif d’exclusion", rejected],
+          ["Latitude, longitude", `${coordinate.format(row.lat)}°, ${coordinate.format(row.lon ?? row.lng ?? row.long)}°`]
+        ]};
+    }
+    const {props} = selection;
+    const road = selection.kind === "road";
+    const roadAnchors = props.anchor_ids ?? props.station_ids;
+    const localAnchors = props.zone_anchor_ids ?? props.local_station_ids ?? props.station_ids;
+    const displayedAnchors = state.mode === "large" || !road ? localAnchors : roadAnchors;
+    const anchor = anchorId(props);
+    const count = props.station_count ?? props.local_station_count ?? props.anchor_count;
+    const mean = props.mean ?? props.zone_mean;
+    const median = props.median ?? props.zone_median;
+    const reference = nonempty(anchor) ? `Capteur ${anchor} · ${stationName(anchor)}` : null;
+    const site = stationById.get(String(anchor));
+    const siteLon = site?.lon ?? site?.lng ?? site?.long;
+    const distanceToStation = !road && state.mode === "sub" && Number.isFinite(site?.lat) && Number.isFinite(siteLon)
+      ? map.distance(selection.position, L.latLng(site.lat, siteLon)) : props.distance_m;
+    const title = featureTitle(props);
+    return {title, value: pm(featureValue(props)), summary: supportText(props, road),
+      fields: [
+        [road ? "Type d’usage" : "Usage du sol", road ? "Route" : landUse(props)],
+        ["Quartier", props.district_name],
+        ["Superficie affichée", Number.isFinite(props.area_m2) ? `${number(props.area_m2 / 10000)} ha` : null],
+        ["Score de vote moyen du modèle", Number.isFinite(props.land_confidence) ? `${number(100 * props.land_confidence)} %` : null],
+        ["Grande zone", zoneName(props)], ["Code de la zone", props.zone_id ?? props.id],
+        ["Code de la sous-zone", state.mode === "sub" ? props.subzone_id : null],
+        ["Capteur de la sous-zone", state.mode === "sub" ? reference : null],
+        ["Capteurs de référence", Array.isArray(displayedAnchors) && displayedAnchors.length ? displayedAnchors.join(", ") : null],
+        ["Capteurs de la grande zone", Number.isFinite(count) ? integer.format(count) : null],
+        ["Distance au capteur à vol d’oiseau", state.mode === "sub" && !road && Number.isFinite(distanceToStation) ? distance(distanceToStation) : null],
+        ["Distance maximale le long de l’axe", Number.isFinite(props.max_anchor_distance_m) ? distance(props.max_anchor_distance_m) : null],
+        ["Longueur de la sous-zone", Number.isFinite(props.traced_length_m) ? distance(props.traced_length_m) : null],
+        ["Longueur de la grande zone", Number.isFinite(props.zone_length_m) ? distance(props.zone_length_m) : null],
+        ["Moyenne de la grande zone", pm(mean)], ["Médiane de la grande zone", pm(median)]
+      ]};
+  }
+
+  function textNode(tagName, content, cssClass) {
+    const element = document.createElement(tagName);
+    element.textContent = content;
+    if (cssClass) element.className = cssClass;
+    return element;
+  }
+
+  function renderInfo(selection, showPopup) {
+    const info = selectedInfo(selection);
+    const rows = info.fields.filter(([, value]) => nonempty(value));
+    const fieldNodes = values => values.flatMap(([name, value]) => [textNode("dt", name), textNode("dd", value)]);
+    get("info-title").textContent = info.title;
+    get("info-value").hidden = false;
+    get("info-value").textContent = info.value;
+    get("info-summary").textContent = info.summary;
+    get("info-fields").replaceChildren(...fieldNodes(rows));
+    if (showPopup) {
+      const box = document.createElement("div");
+      const fields = new Set(selection.kind === "station" ? ["Type", "Contexte", "Couverture"] :
+        ["Quartier", "Usage du sol", "Capteur de la sous-zone", "Capteurs de la grande zone", "Distance au capteur à vol d’oiseau"]);
+      const detail = textNode("dl", "", "popup-fields");
+      detail.append(...fieldNodes(rows.filter(([name]) => fields.has(name))));
+      const more = textNode("a", "Détail complet", "popup-more");
+      more.href = "#infos";
+      box.append(textNode("p", info.title, "popup-title"), textNode("div", info.value, "popup-value"),
+        textNode("p", info.summary, "popup-detail"), detail, more);
+      L.popup({maxWidth: 310, maxHeight: 280}).setLatLng(selection.position).setContent(box).openOn(map);
+    }
+  }
+
+  function highlightSelection() {
+    selectionOutline.clearLayers();
+    const selected = state.selected;
+    if (!selected || selected.kind === "station") return;
+    if (selected.kind === "zone" && map.hasLayer(activeShapes())) {
+      selectionOutline.addData(selected.feature);
+    }
+    if (selected.kind === "road" && map.hasLayer(roads)) {
+      const parts = state.mode === "large" ? features(data.roads).filter(feature => feature.properties.zone_id === selected.props.zone_id) : selected.feature;
+      selectionOutline.addData(parts);
+    }
+    selectionOutline.bringToFront();
+  }
+
+  function select(selection) {
+    state.selected = selection;
+    highlightSelection();
+    renderInfo(selection, true);
+  }
+
+  function containsPosition(feature, position) {
+    const insideRing = ring => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [x1, y1] = ring[i], [x2, y2] = ring[j];
+        if ((y1 > position.lat) !== (y2 > position.lat) &&
+            position.lng < x1 + (x2 - x1) * (position.lat - y1) / (y2 - y1)) inside = !inside;
+      }
+      return inside;
+    };
+    const {type, coordinates} = feature.geometry;
+    const polygons = type === "MultiPolygon" ? coordinates : [coordinates];
+    return polygons.some(([outer, ...holes]) => insideRing(outer) && !holes.some(insideRing));
+  }
+
+  function setMode(mode) {
+    if (state.mode === mode) return;
+    state.mode = mode;
+    const selected = state.selected;
+    if (selected?.kind === "zone") {
+      const id = largeId(selected.feature);
+      const candidates = subzonesByZone.get(id) || [];
+      const feature = mode === "large" ? largeById.get(id) : candidates.find(f => containsPosition(f, selected.position));
+      if (feature) state.selected = {...selected, feature, props: feature.properties};
+      else {
+        state.selected = null;
+        get("info-title").textContent = "Détail de la sélection";
+        get("info-value").hidden = true;
+        get("info-summary").textContent = "Clique sur une zone, une route ou un capteur.";
+        get("info-fields").replaceChildren();
+      }
+    }
+    viewUpdate();
+  }
+
+  function viewUpdate() {
+    const great = state.mode === "large";
+    get("mode-sub").setAttribute("aria-pressed", String(!great));
+    get("mode-large").setAttribute("aria-pressed", String(great));
+    get("aggregation").hidden = !great;
+    get("agg-mean").setAttribute("aria-pressed", String(state.stat === "mean"));
+    get("agg-median").setAttribute("aria-pressed", String(state.stat === "median"));
+    get("mode-description").textContent = great
+      ? "Les concentrations résument les valeurs des capteurs de chaque grande zone."
+      : "Chaque sous-zone reprend la valeur de son capteur de référence.";
+    activeShapes().setStyle(zoningStyle);
+    roads.setStyle(roadStyle);
+    updateZoneLayer();
+    if (state.selected) renderInfo(state.selected, false);
+    map.closePopup();
+  }
+
+  function keepRoadsAndStationsOnTop() {
+    if (map.hasLayer(roads)) roads.bringToFront();
+    for (const markers of [excluded, stations]) if (map.hasLayer(markers)) markers.eachLayer(marker => marker.bringToFront());
+  }
+
+  function updateZoneLayer() {
+    const visible = get("show-zones").checked;
+    for (const layer of [subShapes, largeShapes]) {
+      map[visible && layer === activeShapes() ? "addLayer" : "removeLayer"](layer);
+    }
+    keepRoadsAndStationsOnTop();
+    highlightSelection();
+  }
+
+  get("show-zones").addEventListener("change", updateZoneLayer);
+  const toggles = [["show-roads", roads], ["show-stations", stations], ["show-excluded", excluded]];
+  for (const [id, layer] of toggles) get(id).addEventListener("change", event => {
+    map[event.target.checked ? "addLayer" : "removeLayer"](layer);
+    keepRoadsAndStationsOnTop();
+    highlightSelection();
+  });
+  get("mode-sub").addEventListener("click", () => setMode("sub"));
+  get("mode-large").addEventListener("click", () => setMode("large"));
+  get("agg-mean").addEventListener("click", () => { state.stat = "mean"; viewUpdate(); });
+  get("agg-median").addEventListener("click", () => { state.stat = "median"; viewUpdate(); });
+  let opacityFrame;
+  get("zone-opacity").addEventListener("input", event => {
+    const value = event.target.valueAsNumber;
+    state.opacity = value / 100;
+    get("zone-opacity-value").textContent = `${integer.format(value)} %`;
+    if (opacityFrame) return;
+    opacityFrame = requestAnimationFrame(() => {
+      opacityFrame = undefined;
+      activeShapes().setStyle(zoningStyle);
+    });
+  });
+  get("zone-color").addEventListener("change", event => {
+    state.color = event.target.value;
+    const byUsage = state.color === "usage";
+    get("legend-heading").textContent = byUsage ? "Usages du sol" : "PM2,5 · µg/m³";
+    get("pm-legend").hidden = byUsage;
+    get("pm-legend-keys").hidden = byUsage;
+    get("usage-legend").hidden = !byUsage;
+    activeShapes().setStyle(zoningStyle);
+    roads.setStyle(roadStyle);
+  });
+
+  const attribution = {
+    rues: 'Tuiles &copy; <a href="https://services.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer">Esri</a>, HERE, Garmin, USGS, NRCan, OpenStreetMap et contributeurs',
+    satellite: 'Images &copy; <a href="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer">Esri</a>, Maxar, Earthstar Geographics et contributeurs'
+  };
+  const basemaps = {
+    rues: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      {maxNativeZoom: 19, maxZoom: 19, attribution: attribution.rues}),
+    satellite: L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      {maxNativeZoom: 19, maxZoom: 19, attribution: attribution.satellite})
+  };
+  let base = null;
+  for (const layer of Object.values(basemaps)) {
+    layer.on("tileerror", () => {
+      if (base !== layer) return;
+      get("base-status").textContent = "Certaines tuiles du fond web sont indisponibles. Les zones et les capteurs restent accessibles.";
+      get("base-status").hidden = false;
+    });
+    layer.on("tileload", () => { if (base === layer) get("base-status").hidden = true; });
+  }
+  function updateBase() {
+    if (base) map.removeLayer(base);
+    base = basemaps[get("fonds").value];
+    get("base-status").hidden = true;
+    if (base) base.addTo(map);
+  }
+  get("fonds").addEventListener("change", updateBase);
+
+  const localBounds = Array.isArray(data.bounds) && data.bounds.length === 4
+    ? L.latLngBounds([data.bounds[1], data.bounds[0]], [data.bounds[3], data.bounds[2]]) : boundary?.getBounds() || activeShapes().getBounds();
+  function fitCity() {
+    if (localBounds.isValid()) map.fitBounds(localBounds, {padding: [22, 22], maxZoom: 14});
+    else map.setView([46.825, -71.24], 12);
+  }
+  get("city").addEventListener("click", fitCity);
+  get("limoilou").addEventListener("click", () => map.setView([46.828, -71.236], 14));
+  get("legend-ticks").replaceChildren(...[0, 1, 2, 3].map(i => textNode("span", number(min + (max - min) * i / 3))));
+  const uniqueLandUses = new Map(features(data.large_zones).map(feature => [landKey(feature.properties), feature.properties]));
+  uniqueLandUses.set("route", {land_use: "route"});
+  for (const props of uniqueLandUses.values()) {
+    const entry = document.createElement("span");
+    const key = textNode("i", "", `key${landKey(props) === "route" ? " road" : ""}`);
+    key.setAttribute("aria-hidden", "true");
+    key.style.background = landColor(props);
+    entry.append(key, document.createTextNode(landUse(props)));
+    get("usage-legend").append(entry);
+  }
+  get("data-source").textContent = label(stats.source ?? data.source) || "Données RevolvAir 2025 et couches de la Ville de Québec.";
+  const model = stats.model ?? {};
+  const modelScore = Number.isFinite(model.macro_f1) ? ` · F1 macro sur les zones de test ${number(model.macro_f1)}` : "";
+  const industrial = model.evaluation?.modele?.par_classe?.industriel;
+  const industryCheck = industrial ? ` Précision industrielle au test ${number(100 * industrial.precision)} %.` : "";
+  get("model-source").textContent = `Classification des usages · ${model.name ?? "modèle supervisé"}${modelScore}.${industryCheck}`;
+  const sources = stats.sources ?? data.sources ?? [];
+  for (const [key, source] of Object.entries(sources)) {
+    const title = source?.name ?? source?.title ?? source?.label ?? (Array.isArray(sources) ? source : key);
+    const url = source?.url ?? (typeof source === "string" && /^https?:/.test(source) ? source : null);
+    if (typeof title !== "string") continue;
+    const item = textNode("li", title);
+    if (typeof url === "string" && /^https?:\/\//.test(url)) {
+      const link = textNode("a", title);
+      link.href = url;
+      item.replaceChildren(link);
+    }
+    get("source-list").append(item);
+  }
+  L.control.scale({imperial: false, position: "bottomleft"}).addTo(map);
+  fitCity();
+  updateBase();
+}
+
+startMap().catch(error => {
+  const status = document.getElementById("map-error");
+  status.textContent = `La carte est indisponible. ${error.message}`;
+  status.hidden = false;
+  console.error(error);
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,9 @@
+# Recalcul géographique, apprentissage et rapport de la carte V2.
+numpy>=1.24,<2.1
+scipy>=1.10,<1.14
+Shapely>=2.0,<3
+pyproj>=3.6,<4
+pyshp>=2.3,<4
+scikit-learn==1.6.1
+joblib>=1.2,<2
+matplotlib>=3.6,<4

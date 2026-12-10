@@ -223,6 +223,20 @@ __marimo__/
 data/**
 !data/**/
 !data/**/.gitkeep
+!/data/v2.T/*.py
+!/data/v2.T/*.html
+!/data/v2.T/README.md
+!/data/v2.T/outils/*.py
+!/data/v2.2T/*.py
+!/data/v2.2T/*.html
+!/data/v2.2T/README.md
+!/data/v2.2T/resultats_v2.json
+!/data/v2.2T/modèle/*.py
+!/data/v2.2T/modèle/*.gz
+!/data/v2.2T/modèle/mesures_usages.json
+!/data/v2.2T/modèle/classifieur_usages.joblib
+!/data/v2.2T/requirements-ml.txt
+!/data/v2.2T/vendor/leaflet.*
 
 # Claude Code
 .claude/

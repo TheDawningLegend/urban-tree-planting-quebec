@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PM2.5 à Québec · Carte 2025</title>
+<style>
+:root { color-scheme: light; --ink:#152c2a; --muted:#526965; --accent:#006759; --line:#d9e5e0; --paper:#fff; }
+* { box-sizing:border-box; }
+body { margin:0; min-height:100vh; color:var(--ink); background:#f1f6f3; font:15px/1.45 system-ui,sans-serif; }
+header { padding:18px clamp(16px,3vw,42px); background:#123932; color:#fff; display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap; }
+h1 { font-size:clamp(25px,3vw,36px); letter-spacing:-.035em; line-height:1.1; margin:0 0 4px; }
+header p { margin:0; color:#d8ebe4; }
+main { display:grid; grid-template-columns:minmax(0,1fr) 334px; gap:16px; padding:16px; max-width:1650px; margin:auto; }
+.map-frame,.panel { background:var(--paper); border:1px solid var(--line); border-radius:14px; }
+.map-frame { position:sticky; top:16px; height:calc(100vh - 130px); min-height:520px; overflow:hidden; display:flex; flex-direction:column; }
+.map-toolbar { display:flex; align-items:center; flex-wrap:wrap; gap:7px; padding:9px 12px; border-bottom:1px solid var(--line); }
+button { font:inherit; color:var(--ink); padding:6px 10px; background:#fff; border:1px solid #b9ccc2; border-radius:7px; cursor:pointer; }
+button:hover, button:focus-visible { background:#ddede5; }
+button[aria-pressed=true] { background:var(--accent); color:#fff; border-color:var(--accent); }
+button:disabled { cursor:default; opacity:.45; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible { outline:2px solid #087d6d; outline-offset:2px; }
+#map { display:block; width:100%; min-height:0; flex:1; background:#dfedf0; touch-action:none; cursor:grab; }
+#map.dragging { cursor:grabbing; }
+#map.placing { cursor:crosshair; }
+#map [data-kind] { cursor:pointer; }
+#map.placing [data-kind] { cursor:crosshair; }
+#map [data-kind]:focus-visible { outline:none; stroke:#142c28; stroke-width:4; }
+.map-bottom { display:flex; justify-content:space-between; align-items:center; min-height:30px; padding:4px 12px; gap:10px; color:var(--muted); font-size:12px; }
+#scale { display:inline-block; border-bottom:2px solid #38584f; text-align:center; white-space:nowrap; }
+aside { display:grid; align-content:start; gap:10px; }
+.panel { padding:13px 15px; }
+h2 { margin:0 0 7px; font-size:16px; }
+p { margin:6px 0; }
+small,.note { color:var(--muted); font-size:12px; }
+fieldset { border:0; padding:0; margin:0; }
+legend { padding:0; font-weight:700; font-size:16px; margin-bottom:7px; }
+label.option { display:flex; gap:8px; align-items:center; margin:4px 0; }
+input { accent-color:var(--accent); }
+.key { display:inline-block; width:13px; height:13px; border:1px solid #334843; flex:none; }
+.dot { border-radius:50%; background:#274b44; }
+.muted-dot { border-radius:50%; background:#fff; border:1px solid #779289; }
+.road { height:5px; background:#bd5e32; border:0; }
+.zoning { background:transparent; border:2px solid #407a71; }
+.priority { background:#825398; border:0; }
+.gradient { height:8px; border-radius:6px; background:linear-gradient(90deg,#f7eab0,#e8a04e,#c15b3d,#863449); margin-top:9px; }
+.range { display:flex; justify-content:space-between; color:var(--muted); font-size:12px; }
+.scenario { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.scenario label { display:grid; gap:2px; color:var(--muted); font-size:12px; }
+.scenario input { width:83px; font:inherit; padding:5px; border:1px solid #b9ccc2; border-radius:5px; color:var(--ink); }
+dl { display:grid; grid-template-columns:1fr auto; gap:4px 12px; margin:8px 0; font-size:13px; }
+dt { color:var(--muted); }
+dd { margin:0; text-align:right; font-variant-numeric:tabular-nums; }
+ol { margin:5px 0; padding-left:24px; font-size:13px; }
+summary { cursor:pointer; font-weight:650; }
+a { color:#006759; }
+.sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+@media(max-width:850px) { main { grid-template-columns:1fr; } .map-frame { position:static; height:64vh; min-height:400px; } aside { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:580px) { aside { grid-template-columns:1fr; } main { padding:8px; gap:9px; } .map-frame { min-height:350px; } }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>PM2.5 à Québec</h1><p>Moyennes 2025, couverture du réseau et scénario de plantation</p></div>
+</header>
+<main>
+  <section class="map-frame" aria-label="Carte interactive">
+    <div class="map-toolbar">
+      <button id="city" type="button">Ville entière</button>
+      <button id="focus" type="button">Limoilou et environs</button>
+      <button id="zoom-in" type="button" aria-label="Zoom avant">+</button>
+      <button id="zoom-out" type="button" aria-label="Zoom arrière">−</button>
+      <button id="download" type="button">Exporter les mailles en CSV</button>
+    </div>
+    <svg id="map" role="group" tabindex="0" aria-label="Carte de la ville de Québec. Flèches pour naviguer, plus et moins pour zoomer.">
+      <defs>
+        <pattern id="hatch" patternUnits="userSpaceOnUse" width="150" height="150" patternTransform="rotate(35)">
+          <rect width="150" height="150" fill="#f2f5ee"/>
+          <path d="M0 0V150" stroke="#d8e3d8" stroke-width="24"/>
+        </pattern>
+        <clipPath id="city-mask"><path id="city-clip" fill-rule="evenodd" clip-rule="evenodd"/></clipPath>
+        <clipPath id="support-mask"></clipPath>
+        <radialGradient id="gain"><stop stop-color="#135ec3" stop-opacity=".78"/><stop offset="1" stop-color="#135ec3" stop-opacity="0"/></radialGradient>
+      </defs>
+      <path id="city-shape" fill="url(#hatch)" fill-rule="evenodd" stroke="#6c9084" stroke-width="1.5" vector-effect="non-scaling-stroke"/>
+      <g id="grid-layer" clip-path="url(#city-mask)"></g>
+      <g id="residential-layer" clip-path="url(#city-mask)" pointer-events="none"></g>
+      <g id="priority-layer" clip-path="url(#city-mask)"></g>
+      <g id="road-layer" clip-path="url(#city-mask)"></g>
+      <g clip-path="url(#city-mask)"><g id="scenario-surface" clip-path="url(#support-mask)" pointer-events="none"></g></g>
+      <g id="label-layer" pointer-events="none" fill="#284a43" text-anchor="middle" paint-order="stroke" stroke="#f5f8f2" stroke-linejoin="round"></g>
+      <g id="station-layer"></g>
+      <g id="excluded-layer" style="display:none"></g>
+      <g id="tree-layer" pointer-events="none"></g>
+    </svg>
+    <div class="map-bottom"><span>▲ Nord · Hachures = secteur sans estimation</span><span id="scale"></span></div>
+  </section>
+  <aside>
+    <section class="panel">
+      <fieldset><legend>Couches</legend>
+        <label class="option"><input type="checkbox" data-layer="grid-layer" checked> <span class="key" style="background:#e8a04e"></span> PM2.5 interpolées</label>
+        <label class="option"><input type="checkbox" data-layer="residential-layer" checked> <span class="key zoning"></span> Mailles résidentielles</label>
+        <label class="option"><input type="checkbox" data-layer="road-layer" checked> <span class="key road"></span> Valeur reportée sur la route <span id="road-count"></span></label>
+        <label class="option"><input type="checkbox" data-layer="station-layer" checked> <span class="key dot"></span> Stations utilisées</label>
+        <label class="option"><input type="checkbox" data-layer="excluded-layer"> <span class="key muted-dot"></span> Stations écartées</label>
+        <label class="option"><input type="checkbox" data-layer="priority-layer"> <span class="key priority"></span> Priorité exploratoire</label>
+      </fieldset>
+      <div class="gradient" aria-hidden="true"></div><div class="range"><span id="legend-min"></span><span>µg/m³</span><span id="legend-max"></span></div>
+      <p class="note" id="coverage"></p>
+    </section>
+    <section class="panel">
+      <h2>Scénario pour un arbre</h2>
+      <div class="scenario">
+        <label>Réduction au pied (%) <input id="fraction" type="number" min="0" max="100" step="0.1" value="1"></label>
+        <label>Rayon (m) <input id="radius" type="number" min="10" max="2000" step="10" value="100"></label>
+        <button id="place" type="button" aria-pressed="false">Placer un arbre</button>
+        <button id="remove" type="button" disabled>Retirer</button>
+      </div>
+      <p id="tree-status" class="note" aria-live="polite">Choisissez une maille couverte. La baisse est une hypothèse réglable.</p>
+    </section>
+    <section class="panel" id="details" aria-live="polite">
+      <h2 id="detail-title">Détail</h2>
+      <p id="detail-description" class="note">Sélectionnez une maille, une route ou une station.</p>
+      <dl id="detail-fields"></dl>
+      <ol id="detail-weights" hidden></ol>
+    </section>
+    <details class="panel"><summary>Méthode et sources</summary>
+      <p id="data-source"></p>
+      <p id="validation" class="note"></p>
+      <p class="note">Les valeurs de rue sont des reports locaux supposés constants sur la géométrie affichée. Les mailles résidentielles sont classées par leur centre. Le score compare les sites disposant des mêmes variables. Les PM2.5 sont ramenées sur une échelle relative de 0 à 100 dans chaque groupe. Le déficit de canopée utilise l’indice 2020 et la cible du quartier.</p>
+      <p class="note">RevolvAir.org, export 2025 à la demi-heure, agrégation et sélection par le projet. <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/deed.fr">CC BY-NC-SA 4.0</a>.</p>
+      <div id="sources" class="note"></div>
+    </details>
+  </aside>
+</main>
+<script type="application/json" id="data">__DONNEES_PM25__</script>
+<script>
+"use strict";
+const data = JSON.parse(document.getElementById("data").textContent);
+const $ = id => document.getElementById(id);
+const svg = $("map");
+const ns = "http://www.w3.org/2000/svg";
+const stats = data.stats;
+const p = data.projection;
+const cellSize = stats.grid_size_m;
+const covered = data.grid.filter(row => row.pm25 !== null);
+const cells = new Map(data.grid.map(row => [row.id, row]));
+const priorities = new Map(data.priorities.map(row => [String(row.id), row]));
+const minima = covered.map(row => row.pm25);
+const population = data.stations.filter(row => row.exclusion === null && row.pm25 !== null).map(row => row.pm25);
+const low = Math.min(...minima, ...population);
+const high = Math.max(...minima, ...population);
+const palette = [[247,234,176],[232,160,78],[193,91,61],[134,52,73]];
+const focus = {lon:-71.242, lat:46.827, height:5250};
+const locale = new Intl.NumberFormat("fr-CA", {maximumFractionDigits:0});
+let view, drag, moved, selected, tree, placing = false;
+
+function number(value, digits=1) {
+  return value == null || !Number.isFinite(value) ? "—" :
+    value.toLocaleString("fr-CA", {minimumFractionDigits:digits, maximumFractionDigits:digits});
+}
+function pm(value, digits=2) { return value == null ? "—" : `${number(value,digits)} µg/m³`; }
+function xy(lon,lat) { return [(lon-p.lon)*p.x, (p.lat-lat)*p.y]; }
+function svgNode(name, attributes) {
+  const node = document.createElementNS(ns, name);
+  for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
+  return node;
+}
+function pathFor(geom) {
+  const line = coords => coords.map(([lon,lat],i) =>
+    `${i ? 'L' : 'M'}${xy(lon,lat).map(n=>n.toFixed(1)).join(',')}`).join("");
+  if (geom.type === "Polygon") return geom.coordinates.map(ring => line(ring)+"Z").join("");
+  if (geom.type === "MultiPolygon") return geom.coordinates.map(poly => pathFor({type:"Polygon",coordinates:poly})).join("");
+  if (geom.type === "LineString") return line(geom.coordinates);
+  if (geom.type === "MultiLineString") return geom.coordinates.map(line).join("");
+  return "";
+}
+function colour(value) {
+  if (value == null) return "#d3ded7";
+  const t = 3 * Math.max(0, Math.min(1,(value-low) / (high-low || 1)));
+  const idx = Math.min(2,Math.floor(t));
+  const rgb = palette[idx].map((v,i) => Math.round(v+(palette[idx+1][i]-v)*(t-idx)));
+  return `rgb(${rgb.join(',')})`;
+}
+function rect(row, attributes={}) {
+  return svgNode("rect", {x:row.x-cellSize/2,y:-row.y-cellSize/2,width:cellSize,height:cellSize,...attributes});
+}
+function target(node,kind,id,name) {
+  node.dataset.kind = kind;
+  node.dataset.id = id;
+  node.setAttribute("tabindex","0");
+  node.setAttribute("role","button");
+  node.setAttribute("aria-label",name);
+  return node;
+}
+
+function drawLayers() {
+  const boundary = pathFor(data.boundary);
+  $("city-shape").setAttribute("d",boundary);
+  $("city-clip").setAttribute("d",boundary);
+  for (const row of covered) {
+    $("grid-layer").append(rect(row,{fill:colour(row.pm25),stroke:"#fff", "stroke-width":.45,"vector-effect":"non-scaling-stroke"}));
+    $("support-mask").append(rect(row));
+  }
+  for (const row of data.grid.filter(row=>row.residential)) {
+    $("residential-layer").append(rect(row,{fill:"none",stroke:row.pm25===null?"#8aa19a":"#3b766a","stroke-width":row.pm25===null?.45:1.15,"vector-effect":"non-scaling-stroke"}));
+  }
+  for (const row of data.priorities.filter(row=>row.priority_score!==null)) {
+    const opacity = .25 + .65*row.priority_score/100;
+    if (row.x !== undefined) {
+      const tile = rect(row,{fill:"#783e93","fill-opacity":opacity});
+      tile.dataset.kind = "priority";
+      tile.dataset.id = row.id;
+      $("priority-layer").append(tile);
+    } else {
+      const [cx,cy] = xy(row.lon,row.lat);
+      const marker = svgNode("circle",{cx,cy,r:80,fill:"#783e93","fill-opacity":opacity,stroke:"#fff"});
+      $("priority-layer").append(target(marker,"priority",row.id,`Site ${row.id}`));
+    }
+  }
+  for (const [i,road] of data.roads.entries()) {
+    const info = road.properties;
+    const line = svgNode("path",{d:pathFor(road.geometry),fill:"none",stroke:colour(info.pm25),
+      "stroke-width":5,"stroke-linecap":"round","vector-effect":"non-scaling-stroke"});
+    $("road-layer").append(target(line,"road",i,info.road_name || "Route"));
+  }
+  for (const label of data.neighborhoods) {
+    const [x,y]=xy(label.lon,label.lat);
+    const node=svgNode("text",{x,y,class:"neighborhood-label"});
+    node.textContent=label.name;
+    $("label-layer").append(node);
+  }
+  for (const [i,row] of data.stations.entries()) {
+    const [cx,cy] = xy(row.lon,row.lat);
+    const excluded = row.exclusion !== null || row.pm25 === null;
+    const marker = svgNode("circle",{cx,cy,r:35,fill:excluded ? "#fff" : colour(row.pm25),
+      stroke:excluded?"#71837a":"#213631","stroke-width":excluded?1:1.8,"vector-effect":"non-scaling-stroke"});
+    marker.classList.add("station-marker");
+    $(excluded ? "excluded-layer" : "station-layer").append(target(marker,"station",i,row.name));
+  }
+}
+
+function setView(x,y,height) {
+  const aspect = svg.clientWidth / (svg.clientHeight || 1) || 1;
+  height = Math.max(320,Math.min(height,70000));
+  const width = height*aspect;
+  view = {x,y,height,width};
+  svg.setAttribute("viewBox",`${x-width/2} ${y-height/2} ${width} ${height}`);
+  const pixelsPerM = svg.clientWidth/width;
+  const base = 10 ** Math.floor(Math.log10(90/pixelsPerM));
+  const step = [1,2,5,10].map(value=>value*base).filter(value=>value*pixelsPerM<=100).pop() || base;
+  $("scale").style.width = `${step*pixelsPerM}px`;
+  $("scale").textContent = step>=1000 ? `${number(step/1000,step%1000?1:0)} km` : `${number(step,0)} m`;
+  for (const marker of svg.querySelectorAll(".station-marker")) marker.setAttribute("r",5.25/pixelsPerM);
+  $("label-layer").style.display=height>17000?"none":"";
+  $("label-layer").setAttribute("font-size",11/pixelsPerM);
+  $("label-layer").setAttribute("stroke-width",3/pixelsPerM);
+}
+function showFocus() { setView(...xy(focus.lon,focus.lat),focus.height); }
+function showCity() {
+  const [west,south,east,north] = stats.bounds;
+  const [x0,y0] = xy(west,south), [x1,y1] = xy(east,north);
+  const aspect = svg.clientWidth/(svg.clientHeight||1);
+  setView((x0+x1)/2,(y0+y1)/2,1.09*Math.max(y0-y1,(x1-x0)/aspect));
+}
+function mapPoint(clientX,clientY) {
+  const point = svg.createSVGPoint();
+  point.x=clientX; point.y=clientY;
+  return point.matrixTransform(svg.getScreenCTM().inverse());
+}
+function cellAt(x,y) { return cells.get(`${Math.floor(x/cellSize)}:${Math.floor(-y/cellSize)}`); }
+function fields(entries) {
+  $("detail-fields").replaceChildren();
+  for (const [name,value] of entries) {
+    const term=document.createElement("dt"), detail=document.createElement("dd");
+    term.textContent=name; detail.textContent=value;
+    $("detail-fields").append(term,detail);
+  }
+}
+function detail(title,description,entries,weights=[]) {
+  $("detail-title").textContent=title;
+  $("detail-description").textContent=description;
+  fields(entries);
+  $("detail-weights").replaceChildren();
+  $("detail-weights").hidden = !weights.length;
+  for (const weight of weights.slice(0,5)) {
+    const li=document.createElement("li");
+    li.textContent=`Site ${weight.station_id} · ${pm(weight.pm25)} · ${number(weight.distance_m,0)} m · poids ${number(100*weight.weight,0)} %`;
+    $("detail-weights").append(li);
+  }
+}
+function treeParameters() {
+  if (!$("fraction").validity.valid || !$("radius").validity.valid) return null;
+  const fraction=$("fraction").valueAsNumber/100, radius=$("radius").valueAsNumber;
+  return Number.isFinite(fraction) && Number.isFinite(radius) ? {fraction,radius} : null;
+}
+function scenario(value,x,y) {
+  const parameters=treeParameters();
+  if (!tree || !parameters || value===null) return null;
+  const distance=Math.hypot(x-tree.x,y-tree.y);
+  const delta=value*parameters.fraction*Math.max(0,1-distance/parameters.radius);
+  return {after:value-delta,delta};
+}
+function showCell(row,x,y) {
+  if (!row) {
+    detail("Hors des mailles", "Les centres de mailles sont limités à la ville de Québec.", []);
+    return;
+  }
+  const priority=priorities.get(row.id);
+  const result=scenario(row.pm25,x,-y);
+  const entries=[["PM2.5 estimées",pm(row.pm25)],["Station la plus proche",`${number(row.nearest_m,0)} m`],
+    ["Sites à moins de 2 km",number(row.neighbors,0)],["Nombre effectif de voisins",number(row.effective_neighbors,1)]];
+  if (row.local_spread!=null) entries.push(["Dispersion locale pondérée",pm(row.local_spread)]);
+  if (priority) {
+    entries.push(["Priorité relative",`${number(priority.priority_score,0)} / 100`],["Rang",priority.priority_rank??"—"]);
+    if (priority.quartier) entries.push(["Quartier",priority.quartier]);
+    if (priority.canopy_pct!=null) entries.push(["Canopée du quartier (2020)",`${number(priority.canopy_pct,0)} %`],
+      ["Cible municipale",`${number(priority.canopy_target_pct,0)} %`]);
+    const parameters=treeParameters();
+    if (parameters) entries.push(["Baisse si l’arbre est placé ici",pm(row.pm25*parameters.fraction,3)]);
+  }
+  if (result) entries.push(["Après, scénario",pm(result.after,3)],["Baisse supposée",pm(result.delta,3)]);
+  const coverage={outside_hull:"Hors de l’enveloppe des sites.",too_few_neighbors:"Moins de deux sites dans le rayon de 2 km.",no_stations:"Aucun site disponible."};
+  detail(row.residential?"Maille résidentielle":"Maille de la ville",
+    row.pm25===null ? (coverage[row.coverage] || "Estimation indisponible.") :
+    `Centre de maille à ${number(row.lat,5)}°, ${number(row.lon,5)}°. Les valeurs sont exploratoires.`,entries,row.contributors);
+}
+function showMarker(kind,id) {
+  if (kind==="station") {
+    const row=data.stations[Number(id)];
+    const entries=[["Site",row.station_id],["Type",row.type],["Moyenne disponible",pm(row.available_pm25)],
+      ["Jours valides",number(row.days,0)],["Couverture",row.coverage==null?"—":`${number(100*row.coverage,0)} %`]];
+    if (row.daily_max!==undefined) entries.push(["Maximum journalier",pm(row.daily_max)]);
+    if (row.imputed!=null) entries.push(["Part imputée",`${number(100*row.imputed,0)} %`]);
+    if (row.road_name) entries.push(["Axe associé",row.road_name],
+      ["Distance à l’axe",`${number(row.road_distance_m,0)} m`],["Association",row.road_association || "—"]);
+    detail(row.name,[row.exclusion ? `Écartée (${row.exclusion}).` : "Site utilisé pour l’interpolation.",row.quality_notes].filter(Boolean).join(" "),entries);
+  } else if (kind==="road") {
+    const row=data.roads[Number(id)].properties;
+    const entries=[["PM2.5 reportées",pm(row.pm25)],["Sites de référence",(row.station_ids||[]).join(", ")]];
+    if (row.traced_length_m!=null) entries.push(["Longueur des lignes affichées",`${number(row.traced_length_m/1000,2)} km`]);
+    detail(row.road_name || "Axe routier","Hypothèse de concentration constante sur l’axe affiché.",entries);
+  } else if (kind==="priority") {
+    const row=priorities.get(String(id));
+    const labels={pm25:"PM2.5",deficit:"Déficit de canopée",exposure:"Exposition résidentielle"};
+    const contributors=Object.entries(row.priority_factors||{}).map(([key,factor])=>[labels[key],`${number(factor.value,2)} × ${number(100*factor.weight,0)} %`]);
+    if (row.quartier) contributors.push(["Quartier",row.quartier]);
+    if (row.canopy_pct!=null) contributors.push(["Canopée du quartier (2020)",`${number(row.canopy_pct,0)} %`],
+      ["Cible municipale",`${number(row.canopy_target_pct,0)} %`]);
+    const parameters=treeParameters();
+    if (parameters) contributors.push(["Baisse si l’arbre est placé ici",pm(row.pm25*parameters.fraction,3)]);
+    const result=scenario(row.pm25,row.x??xy(row.lon,row.lat)[0],row.y??-xy(row.lon,row.lat)[1]);
+    if (result) contributors.push(["Baisse supposée à ce point",pm(result.delta,3)]);
+    detail(`Priorité ${row.priority_rank} · ${row.id}`,row.priority_status==="feasible"?
+      "Faisabilité déclarée dans le fichier de candidats.":"Faisabilité de plantation à vérifier sur le terrain.",
+      [["Score relatif",`${number(row.priority_score,0)} / 100`],["PM2.5 estimées",pm(row.pm25)],...contributors]);
+  }
+}
+function updateSelection() {
+  if (!selected) return;
+  if (selected.kind==="cell") showCell(selected.row,selected.x,selected.y);
+  else showMarker(selected.kind,selected.id);
+}
+function changePlacing(on) {
+  placing=on;
+  $("place").setAttribute("aria-pressed",String(on));
+  svg.classList.toggle("placing",on);
+  $("place").textContent=on ? "Annuler" : "Placer un arbre";
+  if (on) $("tree-status").textContent="Cliquez sur une maille couverte pour placer l’arbre.";
+  else if (!tree) $("tree-status").textContent="Choisissez une maille couverte. La baisse est une hypothèse réglable.";
+}
+function updateTree() {
+  $("tree-layer").replaceChildren();
+  $("scenario-surface").replaceChildren();
+  $("remove").disabled=!tree;
+  if (!tree) {
+    if (!placing) changePlacing(false);
+    updateSelection();
+    return;
+  }
+  const parameters=treeParameters();
+  if (!parameters) {
+    $("tree-status").textContent="Saisissez une réduction de 0 à 100 % et un rayon de 10 à 2 000 m.";
+    updateSelection();
+    return;
+  }
+  const {radius,fraction}=parameters;
+  const {x,y,pm25}=tree;
+  const result=scenario(pm25,x,y);
+  $("scenario-surface").append(svgNode("circle",{cx:x,cy:-y,r:radius,fill:"url(#gain)",opacity:fraction===0?0:1}));
+  $("tree-layer").append(svgNode("circle",{cx:x,cy:-y,r:radius,fill:"none",stroke:"#135ec3","stroke-width":1.5,
+    "stroke-dasharray":"4 3","vector-effect":"non-scaling-stroke"}));
+  $("tree-layer").append(svgNode("circle",{cx:x,cy:-y,r:Math.max(8,radius*.12),fill:"#135ec3",stroke:"white",
+    "stroke-width":1.5,"vector-effect":"non-scaling-stroke"}));
+  $("tree-status").textContent=`Au point choisi · ${pm(pm25,3)} → ${pm(result.after,3)} · baisse supposée de ${pm(result.delta,3)}. Le bleu indique le rayon de l’hypothèse sur les mailles couvertes.`;
+  updateSelection();
+}
+
+svg.addEventListener("pointerdown",event=>{
+  if (event.button!==0) return;
+  drag={px:event.clientX,py:event.clientY,x:view.x,y:view.y,id:event.pointerId};
+  moved=false;
+});
+svg.addEventListener("pointermove",event=>{
+  if (!drag || drag.id!==event.pointerId) return;
+  const dx=event.clientX-drag.px, dy=event.clientY-drag.py;
+  if (!moved && Math.hypot(dx,dy)<4) return;
+  if (!moved) svg.setPointerCapture(event.pointerId);
+  moved=true;
+  svg.classList.add("dragging");
+  const metresPerPixel=view.width/svg.clientWidth;
+  setView(drag.x-dx*metresPerPixel,drag.y-dy*metresPerPixel,view.height);
+});
+for (const name of ["pointerup","pointercancel","pointerleave"]) svg.addEventListener(name,()=>{
+  drag=null;
+  svg.classList.remove("dragging");
+});
+svg.addEventListener("click",event=>{
+  if (moved) { moved=false; return; }
+  const point=mapPoint(event.clientX,event.clientY);
+  const row=cellAt(point.x,point.y);
+  if (placing) {
+    if (!row || row.pm25===null || event.target===svg) {
+      $("tree-status").textContent="Aucune estimation à cet endroit. Choisissez une maille couverte.";
+      return;
+    }
+    tree={x:point.x,y:-point.y,pm25:row.pm25};
+    changePlacing(false);
+    selected={kind:"cell",row,x:point.x,y:point.y};
+    updateTree();
+    return;
+  }
+  const marker=event.target.closest("[data-kind]");
+  selected=marker ? {kind:marker.dataset.kind,id:marker.dataset.id} :
+    {kind:"cell",row:event.target===svg ? null : row,x:point.x,y:point.y};
+  updateSelection();
+});
+function zoom(factor,x=view.x,y=view.y) {
+  const newHeight=Math.max(320,Math.min(view.height*factor,70000));
+  const ratio=newHeight/view.height;
+  setView(x+(view.x-x)*ratio,y+(view.y-y)*ratio,newHeight);
+}
+svg.addEventListener("wheel",event=>{
+  event.preventDefault();
+  const point=mapPoint(event.clientX,event.clientY);
+  zoom(event.deltaY<0 ? .8 : 1.25,point.x,point.y);
+},{passive:false});
+svg.addEventListener("keydown",event=>{
+  const marker=event.target.closest("[data-kind]");
+  if (marker && ["Enter"," "].includes(event.key)) {
+    event.preventDefault();
+    selected={kind:marker.dataset.kind,id:marker.dataset.id};
+    updateSelection();
+  }
+  if (event.key==="Escape") { changePlacing(false); updateTree(); }
+  if (["+","=","-"].includes(event.key)) { event.preventDefault(); zoom(event.key==="-"?1.25:.8); }
+  const offset={ArrowUp:[0,-1],ArrowDown:[0,1],ArrowLeft:[-1,0],ArrowRight:[1,0]}[event.key];
+  if (offset) { event.preventDefault(); setView(view.x+offset[0]*view.width*.1,view.y+offset[1]*view.height*.1,view.height); }
+});
+for (const control of document.querySelectorAll("[data-layer]")) {
+  const toggle=()=>{$(control.dataset.layer).style.display=control.checked?"":"none";};
+  control.addEventListener("change",toggle);
+  toggle();
+}
+$("city").addEventListener("click",showCity);
+$("focus").addEventListener("click",showFocus);
+$("zoom-in").addEventListener("click",()=>zoom(.8));
+$("zoom-out").addEventListener("click",()=>zoom(1.25));
+$("place").addEventListener("click",()=>{changePlacing(!placing); if (!placing) updateTree();});
+$("remove").addEventListener("click",()=>{tree=null; changePlacing(false); updateTree();});
+for (const id of ["fraction","radius"]) $(id).addEventListener("input",updateTree);
+$("download").addEventListener("click",()=>{
+  const header="maille,latitude,longitude,residentiel,pm25_ug_m3,support,voisins,distance_site_m,canopée_quartier_pct,cible_canopée_pct,deficit_canopée,priorite_sur_100,rang,groupe_priorite,pm25_scenario_ug_m3,baisse_scenario_ug_m3";
+  const lines=data.grid.map(row=>{
+    const priority=priorities.get(row.id), after=scenario(row.pm25,row.x,row.y);
+    return [row.id,row.lat,row.lon,row.residential?1:0,row.pm25,row.coverage,row.neighbors,
+      Math.round(row.nearest_m),priority?.canopy_pct,priority?.canopy_target_pct,priority?.deficit?.toFixed(3),
+      priority?.priority_score?.toFixed(2),priority?.priority_rank,priority?.priority_group,
+      after?.after.toFixed(4),after?.delta.toFixed(4)].join(",");
+  });
+  const url=URL.createObjectURL(new Blob(["\ufeff",[header,...lines].join("\r\n")],{type:"text/csv;charset=utf-8"}));
+  const link=document.createElement("a");
+  link.href=url; link.download="mailles_pm25_quebec_2025.csv"; link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+
+$("legend-min").textContent=number(low);
+$("legend-max").textContent=number(high);
+$("road-count").textContent=`(${stats.roads})`;
+$("coverage").textContent=`${stats.model_stations} sites retenus. ${locale.format(stats.supported_cells)} mailles couvertes sur ${locale.format(stats.grid_cells)} à ${stats.grid_size_m} m. Les contours verts repèrent les centres classés résidentiels.`;
+$("data-source").textContent=stats.source;
+const common=stats.validation.comparable_folds;
+const foldCount=stats.validation.common_site_count;
+$("validation").textContent=`Sites laissés de côté un à un (${foldCount}/${stats.validation.site_count} estimables par IDW). Sur ces mêmes sites, erreur absolue moyenne IDW ${pm(common.idw.mae)}, plus proche ${pm(common.nearest.mae)}, médiane ${pm(common.median.mae)}.`;
+for (const [name,source] of Object.entries(stats.sources||{})) {
+  const url=typeof source==="string" ? source : source.url;
+  const label=typeof source==="string" ? name : source.name || source.title || name;
+  const line=document.createElement("p");
+  if (url && /^https?:\/\//.test(url)) {
+    const link=document.createElement("a"); link.href=url; link.textContent=label; line.append(link);
+  } else line.textContent=label;
+  if (source.license) line.append(` · ${source.license}`);
+  $("sources").append(line);
+}
+drawLayers();
+showFocus();
+new ResizeObserver(()=>{ if (view) setView(view.x,view.y,view.height); }).observe(svg);
+</script>
+</body>
+</html>
