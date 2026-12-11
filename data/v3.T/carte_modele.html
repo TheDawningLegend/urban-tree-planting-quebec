@@ -158,7 +158,7 @@ a { color: var(--accent); }
           <span><i class="key station" aria-hidden="true"></i>Capteur retenu</span>
           <span><i class="key no-value" aria-hidden="true"></i>Sans estimation</span>
           <span><i class="key extrapolation" aria-hidden="true"></i>Extrapolation</span>
-          <span><i class="key road-estimated" aria-hidden="true"></i>Route estimée 50/50</span>
+          <span><i class="key road-estimated" aria-hidden="true"></i>Route estimée</span>
         </div>
       </section>
       <section class="section" id="infos" aria-live="polite" aria-labelledby="info-title">
@@ -171,7 +171,7 @@ a { color: var(--accent); }
         <summary>Sources et lecture</summary>
         <p id="data-source"></p>
         <p id="model-source"></p>
-        <p>La moyenne et la médiane d’une grande zone utilisent ses capteurs de référence. Les petites routes en pointillé combinent des mesures routières et des moyennes de quartiers à parts égales.</p>
+        <p>La moyenne et la médiane d’une grande zone utilisent ses capteurs sur place. Lorsqu’une zone combine une route locale et une zone similaire, la même estimation est affichée pour les deux choix. Les routes en pointillé s’appuient sur les routes mesurées et les quartiers de référence.</p>
         <p id="version-method" hidden></p>
         <p>La catégorie « Commercial / touristique · autres usages » comprend aussi d’autres activités, dont l’extraction. Les secteurs « Usage indéterminé » correspondent aux surfaces sans classe attribuée.</p>
         <ul id="source-list" class="source-list"></ul>
@@ -234,7 +234,7 @@ async function startMap() {
   const nonempty = value => value !== undefined && value !== null && value !== "";
 
   function featureValue(props) {
-    if (state.mode !== "large" || props.method === "road_neighbours_quartiers_50_50") return props.pm25 ?? props.value;
+    if (state.mode !== "large" || props.coverage === "estimated" || props.zone_route_interpolation) return props.pm25 ?? props.value;
     return state.stat === "mean" ? props.mean ?? props.zone_mean : props.median ?? props.zone_median;
   }
 
@@ -254,13 +254,21 @@ async function startMap() {
 
   function isExtrapolation(props) {
     const support = props.support ?? props.coverage ?? props.support_status;
-    return support === "extrapolation_hors_zone";
+    return support === "extrapolation_hors_zone" || support === "interpolation_zone_route";
   }
 
   function zoneName(props) { return props.zone_name ?? props.zone_label ?? props.large_zone_name ?? props.road_name ?? "Zone"; }
   function subzoneName(props) { return props.subzone_name ?? props.subzone_label ?? props.label ?? zoneName(props); }
   function anchorId(props) { return props.station_id ?? props.anchor_id ?? props.anchor_station_id; }
   function stationName(id) { return stationById.get(String(id))?.name ?? String(id); }
+
+  const roadReferences = {
+    touching_measured_roads: "Routes mesurées qui touchent la voie",
+    nearest_measured_major_road: "Axe principal mesuré le plus proche",
+    nearest_measured_road: "Route mesurée la plus proche",
+    nearby_measured_quartiers: "Quartiers voisins renseignés",
+    nearest_measured_quartier: "Quartier renseigné le plus proche",
+  };
 
   function featureTitle(props) {
     return state.mode !== "large" ? subzoneName(props) : zoneName(props);
@@ -270,13 +278,15 @@ async function startMap() {
     const value = featureValue(props);
     const support = props.support ?? props.coverage ?? props.support_status;
     if (props.method === "road_neighbours_quartiers_50_50") return "Estimation à 50 % par les routes mesurées qui touchent cette voie et à 50 % par les quartiers voisins.";
+    if (props.method === "road_quartier_extrapolation_50_50") return "Estimation à parts égales entre la voirie mesurée et le quartier de référence. Au moins une source est trouvée par proximité.";
+    if (props.method === "road_quartier_reference_unique") return "Estimation à partir du seul groupe de mesures disponible à Québec.";
     if (props.raffinement === "melange_voisine") return "Moyenne de la sous-zone V3 et de sa voisine immédiate, dans une bordure éloignée des capteurs.";
-    if (props.raffinement === "mesure_preservee") return "Valeur du capteur conservé dans la sous-zone.";
+    if (props.raffinement === "mesure_conservee") return "Valeur du capteur conservé dans la sous-zone.";
+    if (props.zone_route_interpolation) return "Estimation à parts égales entre la route locale proche du capteur et une zone similaire mesurée.";
     if (state.mode === "large" && Number.isFinite(value)) return "Synthèse des capteurs de référence de la grande zone.";
     if (Number.isFinite(value) && isExtrapolation(props)) return "Valeur reportée depuis un capteur de même usage situé hors de cette zone.";
     if (!Number.isFinite(value)) {
-      if (road && props.road_interpolation) return "Estimation indisponible. Le calcul 50/50 exige une route mesurée qui touche la voie et un quartier voisin mesuré.";
-      if (road) return "Aucun capteur routier de référence sur cette composante.";
+      if (road) return "Aucune référence municipale disponible pour calculer cette estimation.";
       if (isExtrapolation(props)) return "Aucun capteur local. L’approximation de même usage est visible en mode Sous-zones.";
       if (support === "aucun_capteur_compatible") return "Aucun capteur retenu de cet usage à Québec.";
       return "Aucune valeur de référence pour cette zone.";
@@ -296,7 +306,7 @@ async function startMap() {
     const value = featureValue(props);
     const byUsage = state.color === "usage";
     const mixed = !byUsage && props.raffinement === "melange_voisine";
-    const assumed = !byUsage && state.mode !== "large" && isExtrapolation(props);
+    const assumed = !byUsage && isExtrapolation(props) && (state.mode !== "large" || Number.isFinite(value));
     const edge = landColor(props);
     return {
       color: mixed ? "#326b8c" : assumed ? "#a35d50" : edge,
@@ -311,9 +321,10 @@ async function startMap() {
     const props = feature.properties || {};
     const value = featureValue(props);
     const supported = state.color === "pm25" && Number.isFinite(value);
-    return {color: supported ? color(value) : "#617080", opacity: supported ? .92 : .34,
-      weight: supported ? 5 : props.major ? 2.3 : 1.35, lineCap: "round", lineJoin: "round",
-      dashArray: state.color === "usage" ? null : props.method === "road_neighbours_quartiers_50_50" ? "6 4" : supported ? null : "2 3"};
+    const estimated = props.coverage === "estimated";
+    return {color: supported ? color(value) : "#617080", opacity: supported ? (estimated ? .76 : .96) : .34,
+      weight: supported ? (estimated ? 2.25 : 4.5) : props.major ? 2.3 : 1.35, lineCap: "round", lineJoin: "round",
+      dashArray: state.color === "usage" ? null : estimated ? "6 4" : supported ? null : "2 3"};
   };
 
   const boundary = data.boundary ? L.geoJSON(data.boundary, {renderer: boundaryRenderer, interactive: false,
@@ -373,6 +384,8 @@ async function startMap() {
           ["Usage prédit du sol", row.land_use_model ? landUse({land_use: row.land_use_model}) : null],
           ["Route associée", row.road_name], ["Données valides", Number.isFinite(row.days) ? `${integer.format(row.days)} jours` : null],
           ["Association routière", row.road_association],
+          ["Voie locale à proximité", row.near_local_road_name],
+          ["Distance à l’axe de la voie locale", Number.isFinite(row.near_local_road_distance_m) ? `${number(row.near_local_road_distance_m)} m` : null],
           ["Couverture", Number.isFinite(coverage) ? `${number(100 * coverage)} %` : null],
           [row.daily_max === undefined ? "Moyenne nettoyée" : "Médiane quotidienne", Number.isFinite(row.alternative) ? pm(row.alternative) : null],
           ["Part imputée", Number.isFinite(row.imputed) ? `${number(100 * row.imputed)} %` : null],
@@ -384,6 +397,7 @@ async function startMap() {
     const {props} = selection;
     const road = selection.kind === "road";
     const mixedRoad = props.road_interpolation;
+    const mixedZone = props.zone_route_interpolation;
     const roadAnchors = props.anchor_ids ?? props.station_ids;
     const localAnchors = props.zone_anchor_ids ?? props.local_station_ids ?? props.station_ids;
     const displayedAnchors = state.mode === "large" || !road ? localAnchors : roadAnchors;
@@ -415,18 +429,27 @@ async function startMap() {
         ["Sous-zone voisine", props.zone_voisine_id],
         ["Usage de la zone voisine", props.usage_voisine ? landUse({land_use: props.usage_voisine}) : null],
         ["Industrie voisine sans PM2,5", props.voisines_industrielles_sans_pm?.join(", ")],
-        ["Routes mesurées · moyenne à 50 %", mixedRoad ? pm(mixedRoad.road_pm25_mean) : null],
-        ["Composantes routières voisines", mixedRoad?.road_neighbour_ids?.join(", ")],
-        ["Capteurs routiers voisins", mixedRoad?.road_neighbour_station_ids?.join(", ")],
-        ["Quartiers · moyenne à 50 %", mixedRoad ? pm(mixedRoad.quartiers_pm25_mean) : null],
-        ["Quartiers voisins mesurés", mixedRoad?.quartiers?.map(row => `${row.name} (${pm(row.pm25_mean)})`).join(", ")],
+        ["Voie locale · 50 %", mixedZone && `${mixedZone.road_name} (${pm(mixedZone.road_pm25)})`],
+        ["Zone similaire · 50 %", mixedZone && `${mixedZone.similar_zone_name} (${pm(mixedZone.similar_pm25)})`],
+        ["Distance à la zone similaire de référence", Number.isFinite(mixedZone?.similar_zone_distance_m) ? distance(mixedZone.similar_zone_distance_m) : null],
+        ["Capteurs signalant une voie locale proche", mixedZone?.roadside_station_ids?.join(", ")],
+        [`Routes mesurées · moyenne à ${number(100 * (mixedRoad?.weight_road ?? 0))} %`, Number.isFinite(mixedRoad?.road_pm25_mean) ? pm(mixedRoad.road_pm25_mean) : null],
+        ["Choix de la source routière", roadReferences[mixedRoad?.road_reference_basis]],
+        ["Composantes routières de référence", mixedRoad?.road_neighbour_ids?.join(", ")],
+        ["Capteurs routiers de référence", mixedRoad?.road_neighbour_station_ids?.join(", ")],
+        ["Distance à la route mesurée", Number.isFinite(mixedRoad?.road_reference_distance_m) ? distance(mixedRoad.road_reference_distance_m) : null],
+        [`Quartiers · moyenne à ${number(100 * (mixedRoad?.weight_quartiers ?? 0))} %`, Number.isFinite(mixedRoad?.quartiers_pm25_mean) ? pm(mixedRoad.quartiers_pm25_mean) : null],
+        ["Choix de la source de quartier", roadReferences[mixedRoad?.quartiers_reference_basis]],
+        ["Quartiers de référence", mixedRoad?.quartiers?.map(row => `${row.name} (${pm(row.pm25_mean)})`).join(", ")],
+        ["Distance au quartier de référence", Number.isFinite(mixedRoad?.quartiers_reference_distance_m) ? distance(mixedRoad.quartiers_reference_distance_m) : null],
         ["Capteurs de référence", Array.isArray(displayedAnchors) && displayedAnchors.length ? displayedAnchors.join(", ") : null],
         ["Capteurs de la grande zone", Number.isFinite(count) ? integer.format(count) : null],
         ["Distance au capteur à vol d’oiseau", state.mode !== "large" && !road && Number.isFinite(distanceToStation) ? distance(distanceToStation) : null],
         ["Distance maximale le long de l’axe", Number.isFinite(props.max_anchor_distance_m) ? distance(props.max_anchor_distance_m) : null],
         ["Longueur de la sous-zone", Number.isFinite(props.traced_length_m) ? distance(props.traced_length_m) : null],
         ["Longueur de la grande zone", Number.isFinite(props.zone_length_m) ? distance(props.zone_length_m) : null],
-        ["Moyenne de la grande zone", pm(mean)], ["Médiane de la grande zone", pm(median)]
+        ["Moyenne des capteurs de la grande zone", Number.isFinite(mean) ? pm(mean) : null],
+        ["Médiane des capteurs de la grande zone", Number.isFinite(median) ? pm(median) : null]
       ]};
   }
 
@@ -524,7 +547,7 @@ async function startMap() {
     get("agg-mean").setAttribute("aria-pressed", String(state.stat === "mean"));
     get("agg-median").setAttribute("aria-pressed", String(state.stat === "median"));
     get("mode-description").textContent = great
-      ? "Les concentrations résument les valeurs des capteurs de chaque grande zone."
+      ? "Capteurs sur place et estimations signalées au clic."
       : refined && state.mode === "sub" ? "Les bordures éloignées peuvent combiner les valeurs des sous-zones adjacentes."
       : "Chaque sous-zone reprend la valeur de son capteur de référence.";
     activeShapes().setStyle(zoningStyle);

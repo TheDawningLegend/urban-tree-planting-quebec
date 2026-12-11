@@ -98,24 +98,25 @@ def industry_page(pdf, stats):
 
 def road_page(pdf, stats):
     roads = stats["routes_v3"]
-    page = ReportPage(3, 2, 2, "Estimer les petites routes", "Une moyenne à parts égales des deux sources")
-    page.metric_row([(roads["estimated_local_components"], "composantes locales estimées"),
-                     (roads["measured_road_stations"], "capteurs routiers retenus"),
-                     (roads["quartiers_with_non_road_observations"], "quartiers avec mesure hors route")])
-    page.section("Deux moyennes pour chaque voie locale")
-    page.paragraph("Le calcul vise les composantes sans valeur classées uniquement locales par la Ville, dont les voies principales, secondaires et tertiaires.")
-    page.paragraph(f"Pour la voirie, seuls les tronçons voisins avec une référence de capteur contribuent. Une jonction exige une extrémité à {number(roads['road_contact_tolerance_m'])} m ou moins de l’autre route. Chaque capteur routier compte une fois.")
-    page.paragraph(f"Pour les quartiers officiels à {number(roads['quartier_proximity_m'])} m ou moins de la voie, le calcul prend la moyenne des capteurs hors route conservés. Chaque quartier renseigné compte une fois.")
+    page = ReportPage(3, 2, 2, "Zones habitées et voirie", "Mesures locales, estimations et provenance")
+    page.metric_row([(roads["covered_components"], "composantes renseignées"),
+                     (roads["estimated_direct_components"], "estimations avec sources voisines"),
+                     (roads["estimated_extrapolated_components"], "estimations extrapolées")])
+    page.section("Capteurs dans les zones")
+    page.paragraph("La zone reprend le capteur hors route qu’elle contient, ou la moyenne ou médiane des capteurs présents. Chaque sous-zone garde la mesure de son capteur.")
+    page.paragraph("Pour une zone sans mesure directe associée à une voie locale, le calcul peut combiner à parts égales cette voie et une zone mesurée de même usage.")
+    page.section("Compléter la voirie à partir des mesures disponibles")
+    page.paragraph(f"Les références prioritaires sont les routes mesurées jointives à {number(roads['road_contact_tolerance_m'])} m près et les quartiers renseignés à {number(roads['quartier_proximity_m'])} m ou moins. Le repli utilise l’axe principal mesuré ou le quartier renseigné le plus proche.")
     page.rect(8, page.y, 84, 6.4, PALE)
     page.text(50, page.y + 1.5, "PM2,5 = 0,5 × moyenne des routes + 0,5 × moyenne des quartiers",
               10.2, TEAL, True, align="center")
     page.y += 8.4
-    page.paragraph(f"Il faut les deux groupes pour publier une estimation. Sur {number(roads['eligible_local_components'])} composantes admissibles, {number(roads['missing_road_only'])} manquent seulement de référence routière, {number(roads['missing_quartier_only'])} seulement de référence de quartier et {number(roads['missing_both'])} des deux.")
+    page.paragraph("Les fiches indiquent les références et les distances d’extrapolation.")
     page.section("Provenance et contrôle des capteurs")
-    page.paragraph(f"Entrée PM2,5 de cette édition · {stats['source']}. La carte et le GeoJSON donnent les valeurs en µg/m³ et leur provenance.")
+    page.paragraph(f"Entrée PM2,5 de cette édition · {stats['source']}. Les valeurs sont en µg/m³.")
     if "carte_capteurs.html" in stats["source"]:
-        page.paragraph("L’édition reprend les exclusions historiques. Vérifier les maxima et une éventuelle défaillance liée aux insectes requiert les séries détaillées.")
-    page.paragraph("Dans le traitement R, l’humidité moyenne est une covariable. Le seuil météorologique de 80 % sert à compter les heures humides.")
+        page.paragraph("L’archive reprend les exclusions historiques. Le contrôle des maxima nécessite les séries détaillées.")
+    page.paragraph("Le traitement R utilise l’humidité comme covariable et compte les heures à 80 % ou plus.")
     source_links(page, stats, ("pm25", "voirie", "quartiers"))
     page.save(pdf)
 
@@ -143,7 +144,7 @@ def refinement_page(pdf, stats):
     page.y += 8.4
     page.paragraph(f"Chaque mélange repart des valeurs V3. Dans le périmètre du raffinement, {number(results['sous_zones_avec_industrie_voisine_sans_pm'])} sous-zones signalent une voisine industrielle sans valeur. Il faut deux valeurs pour établir un mélange.")
     page.section("Comparer les deux versions sur la carte")
-    page.paragraph(f"La carte compare {number(results['entites_v4'])} entités V4 aux sous-zones initiales. Le GeoJSON conserve les identifiants et les valeurs V3 du parent et de la voisine pour les secteurs mélangés et permet de futures jointures avec la canopée.")
+    page.paragraph(f"La carte compare {number(results['entites_v4'])} entités V4 aux sous-zones initiales. Les mélanges entre une route locale et une zone similaire gardent leur valeur V3. Le GeoJSON conserve les identifiants et les valeurs sources pour les jointures.")
     page.line("py -3.9 data/v4.T/generer_carte_v4.py", TEAL)
     page.save(pdf)
 

@@ -29,15 +29,21 @@ Le dossier `modèle/` contient le script d’entraînement, le classifieur `.job
 
 Avec les affectations, le modèle retrouve davantage de parcelles industrielles et produit aussi davantage de faux positifs. Cela motive la priorité donnée aux contours du code `I` sur la carte.
 
-## Estimation des petites routes
+## Capteurs dans les grandes zones
 
-Les classes municipales **Locale principale**, **Locale secondaire** et **Locale tertiaire** définissent les routes admissibles. Une composante locale sans mesure peut recevoir une valeur si elle touche une route mesurée et se trouve à 30 m ou moins du polygone d’un quartier disposant de mesures hors route. Pour associer deux routes, le code cherche une extrémité de la voirie à 4 m ou moins de l’autre axe. [Voies publiques](https://www.donneesquebec.ca/recherche/dataset/vque_18) · [Quartiers](https://www.donneesquebec.ca/recherche/dataset/vque_9)
+Un capteur conservé hors route renseigne le polygone terrestre qui contient son point. La grande zone reprend sa valeur si le capteur est seul et rapporte la moyenne ou la médiane lorsqu’il y en a plusieurs. Chaque sous-zone reprend la valeur du capteur qui lui est attribué selon le partage à mi-distance.
 
-1. Calcule la moyenne des capteurs des routes mesurées qui touchent l’axe, avec un seul vote par capteur.
-2. Calcule la moyenne des capteurs hors route dans chaque quartier admissible, puis donne le même poids à chaque quartier disposant de mesures.
-3. Donne un poids de **0,5** à la moyenne des routes et de **0,5** à la moyenne des quartiers. Les deux termes sont nécessaires. Seuls les capteurs retenus alimentent les deux groupes.
+Une zone sans mesure locale qui contient un capteur associé à une voie urbaine peut recevoir une estimation **50 % voie / 50 % zone similaire**. La zone similaire appartient au même usage et dispose de capteurs sur place. Le calcul choisit la zone dont le capteur est le plus proche. Pour un point d’usage indéterminé, la proximité à une voie locale à moins de 8 m déclenche aussi cette règle. Le polygone résidentiel ou commercial voisin peut en bénéficier si sa limite est à 5 m ou moins et se trouve dans le même quartier. La mesure du capteur au point et les deux composantes du mélange sont visibles au clic. Le GeoJSON conserve l’estimation dans `pm25` et sa provenance dans `zone_route_interpolation`. Les champs `mean` et `median` sont réservés aux capteurs sur place.
 
-Avec l’archive courante, cette règle attribue une valeur à **86** composantes sur **4 456** composantes locales admissibles. Par exemple, la 10e Rue reçoit **6,36 µg/m³**, à partir de **6,90 µg/m³** côté routes et **5,82 µg/m³** côté quartier. La carte affiche ces composantes en pointillé et le panneau au clic affiche les deux moyennes. Les six références routières mesurées gardent leur valeur du traitement initial.
+Le capteur 202 de Val-Bélair illustre cette règle. Son point est dans un contour d’usage indéterminé, à 2,69 m de la zone résidentielle 33 et à 4,77 m de l’axe de la rue de la Méduse. Sa mesure de **9,04 µg/m³** reste consultable sur le marqueur. Le calcul de la voie utilise des références indépendantes du capteur 202. La zone résidentielle 33 reçoit **7,07 µg/m³**, à parts égales entre la rue de la Méduse (**7,56 µg/m³**) et la zone résidentielle 9 (**6,57 µg/m³**). Le capteur le plus proche de cette zone de référence se trouve à 15,64 km du capteur 202.
+
+## Estimation des routes
+
+Le calcul combine à parts égales une moyenne routière et une moyenne de quartiers pour chaque composante sans mesure. Il utilise en priorité les routes mesurées qui touchent la voie, avec une jonction à 4 m ou moins et un seul vote par capteur. Pour les quartiers renseignés dans un rayon de 30 m, il calcule la moyenne des capteurs hors route dans chaque quartier, puis attribue le même poids à chaque quartier. [Voies publiques](https://www.donneesquebec.ca/recherche/dataset/vque_18) · [Quartiers](https://www.donneesquebec.ca/recherche/dataset/vque_9)
+
+Quand une référence voisine manque, le calcul prend l’axe principal mesuré le plus proche, ou une autre route mesurée en l’absence d’axe principal, et le quartier renseigné le plus proche, selon la source manquante. Les estimations routières ne servent jamais de références à d’autres estimations routières. La carte indique si elle a utilisé une référence éloignée et affiche sa distance. Après un changement de données, si un groupe entier de sources manque à Québec, le calcul peut s’appuyer sur l’autre groupe et le signale dans la provenance.
+
+Avec l’archive courante, les **5 279 composantes routières** ont une valeur. Les six références mesurées conservent leur valeur, 118 composantes combinent deux sources voisines et 5 155 font appel à au moins une source plus éloignée. Sur la carte, les routes estimées apparaissent en pointillé. Pour la rue de la Méduse, les deux sources sont éloignées et la valeur constitue une extrapolation.
 
 ## Recalculer la carte
 
@@ -62,6 +68,6 @@ py -3.9 'data/v3.T/modèle/industrie.py'
 
 ## Export pour les analyses suivantes
 
-Le GeoJSON contient les couches `limite_municipale`, `grandes_zones`, `sous_zones`, `routes`, `capteurs` et `industrie_observee` dans la propriété `couche`. Les coordonnées sont en WGS84, longitude puis latitude, et `pm25` est en µg/m³ pour 2025. Les identifiants `zone_id`, `subzone_id` et `station_id` servent aux jointures. Les routes 50/50 ont une valeur `pm25`, une méthode et une provenance `road_interpolation`. Leurs champs de moyenne et de médiane de capteurs locaux restent vides. Les PM2,5 manquantes sont en `null`.
+Le GeoJSON contient les couches `limite_municipale`, `grandes_zones`, `sous_zones`, `routes`, `capteurs` et `industrie_observee` dans la propriété `couche`. Les coordonnées sont en WGS84, longitude puis latitude, et `pm25` est en µg/m³ pour 2025. Les identifiants `zone_id`, `subzone_id` et `station_id` servent aux jointures. `local_station_ids` identifie les capteurs directs et `contained_station_ids` les capteurs retenus dans le polygone, y compris ceux associés à une route. Les routes estimées ont une valeur `pm25`, une méthode et une provenance `road_interpolation`. Leurs champs de moyenne et de médiane de capteurs locaux restent vides. Les PM2,5 manquantes sont en `null`.
 
 Pour associer plus tard les points d’arbres à une zone, utilise une jointure spatiale avec les polygones ou une jointure à la voirie si l’étude porte sur les axes. Garde la provenance et la distance au capteur pour identifier les valeurs extrapolées lors de l’étude des arbres.

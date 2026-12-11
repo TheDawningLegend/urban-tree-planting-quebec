@@ -7,7 +7,7 @@ from pathlib import Path
 
 from rendu import FIGURES, V2, V3, check_outputs, output_paths, read_json, write_outputs
 from generer_carte_v2 import (
-    RoadNetwork, SOURCES, annual_references, build_zones, coverage_summary, load_reference_usage,
+    RoadNetwork, SOURCES, annual_references, coverage_summary, load_reference_usage,
     load_spatial, load_terrain, preprocess, station_input, station_kind,
 )
 
@@ -16,6 +16,7 @@ MODELS = V3 / "modèle"
 sys.path.insert(0, str(MODELS))
 
 from routes_mixte import fill_local_roads
+from ancrages_zones import annotate_local_road_proximity, build_zones_v3
 
 
 def generate(args, outputs):
@@ -34,16 +35,15 @@ def generate(args, outputs):
         row["context"] = station_kind(row)
         row["retained"] = row["exclusion"] is None and row["pm25"] is not None
     active = annual_references(stations)
-    zones = build_zones(terrain, active)
-    for feature in zones["subzones"]["features"]:
-        feature["properties"].setdefault("pm25", None)
+    annotate_local_road_proximity(active, network)
     roads = network.build_layer(active)
     for feature in roads["features"]:
         props = feature["properties"]
         props["support"] = "axe_routier" if props["pm25"] is not None else "aucun_capteur"
         props["land_use"] = "route"
+    estimated_roads, road_stats = fill_local_roads(roads, network, active, read_json(args.quartiers))
+    zones = build_zones_v3(terrain, active, estimated_roads, network)
     coverage = coverage_summary(zones, active, roads["features"])
-    roads, road_stats = fill_local_roads(roads, network, active, read_json(args.quartiers))
     industry = read_json(args.mesures_industrie)
     evaluation = industry.get("evaluation", {}).get("modele_v3", {})
     stats = {"source": source, "sources": {**SOURCES, "affectations": {
@@ -54,10 +54,10 @@ def generate(args, outputs):
         **coverage, "model": {"name": "ExtraTrees, usages du sol et affectations municipales",
                               "macro_f1": evaluation.get("f1_macro"),
                               "evaluation": {"modele": evaluation}},
-        "industrie_v3": industry, "routes_v3": road_stats,
+        "industrie_v3": industry, "routes_v3": road_stats, "ancrages_v3": zones["stats"],
         "road_network": roads.get("stats", {}), "sous_zones_v3": len(zones["subzones"]["features"])}
     data = {"boundary": boundary.boundary, "bounds": boundary.bounds, "stations": stations,
-            "zones": zones["subzones"], "large_zones": zones["large_zones"], "roads": roads, "stats": stats}
+            "zones": zones["subzones"], "large_zones": zones["large_zones"], "roads": estimated_roads, "stats": stats}
     if args.industrie_observee:
         data["observed_industry"] = read_json(args.industrie_observee)
     write_outputs(data, 3, outputs)

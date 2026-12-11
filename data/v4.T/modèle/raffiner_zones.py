@@ -17,6 +17,7 @@ CONTACT_M = 2.5
 LONGUEUR_CONTACT_MIN_M = 2 * CONTACT_M
 SEUIL_PLANCHER_M = 500
 USAGES_MESURES = {"residentiel", "industriel", "autre"}
+ARRONDI_COORDONNEES_M = 0.08
 
 
 def _normalise_quartier(nom):
@@ -144,11 +145,17 @@ def _enregistrer_fragments(source, identifier, fragments):
 def _valeurs_mesurees(source, domaine, capteurs, *, decouper):
     properties = source["properties"]
     usage = properties.get("land_use")
-    if usage not in USAGES_MESURES:
+    ancrages_v3 = properties.get("local_station_ids")
+    if ancrages_v3 is None and usage not in USAGES_MESURES:
         return []
-    anchors = sorted((c for c in capteurs if c.get("land_use") == usage and c.get("road_id") is None
+    # Les v3 récentes indiquent déjà les capteurs associés au polygone source.
+    ids = (set(ancrages_v3) if ancrages_v3 is not None else
+           {capteur["id"] for capteur in capteurs if capteur.get("land_use") == usage})
+    anchors = sorted((c for c in capteurs
+                      if c["id"] in ids and c.get("road_id") is None
                       and (domaine.contains(c["point"]) or (
-                          c["id"] == properties.get("station_id") and domaine.covers(c["point"])))),
+                          c["id"] == properties.get("station_id")
+                          and domaine.distance(c["point"]) <= ARRONDI_COORDONNEES_M))),
                      key=lambda c: (c["id"] != properties.get("station_id"), str(c["id"])))
     # Les points de même position sont des ex aequo. Utiliser le capteur déjà choisi
     # en V3 si disponible, puis l'identifiant de capteur pour rendre le choix stable.
@@ -236,22 +243,26 @@ def raffiner_sous_zones(sous_zones_fc, stations, *, distance_min_m=None, largeur
         properties = source["properties"]
         identifier = _id_zone(properties, index)
         limoilou = _est_limoilou(properties)
-        mesures = _valeurs_mesurees(source, contour, capteurs, decouper=not limoilou)
-        if limoilou:
+        if properties.get("support") == "interpolation_zone_route":
+            fragments = [(contour, {"raffinement": "melange_route_zone_conserve"})]
+        elif limoilou:
+            mesures = _valeurs_mesurees(source, contour, capteurs, decouper=False)
             fragments = mesures or [(contour, {"raffinement": "quartier_limoilou_protege"})]
-        elif contour.is_empty or _pm25(properties.get("pm25")) is None:
-            fragments = mesures or [(contour, {"raffinement": "aucune_estimation_v3"})]
-        elif properties.get("support") not in {"local", "extrapolation_hors_zone"}:
-            fragments = mesures or [(contour, {"raffinement": "appui_v3_conserve"})]
-        elif not capteurs:
-            fragments = [(contour, {"raffinement": "aucun_capteur_conserve"})]
-        elif len(mesures) > 1:
-            # Garder les morceaux de chaque capteur quand une sous-zone d'entrée
-            # couvre plusieurs mesures distinctes du même usage.
-            fragments = mesures
         else:
-            mesure = mesures[0][1] if mesures else None
-            fragments = _raffiner_bordures(index, features, contours, voisinages, protection, largeur, mesure)
+            mesures = _valeurs_mesurees(source, contour, capteurs, decouper=True)
+            if contour.is_empty or _pm25(properties.get("pm25")) is None:
+                fragments = mesures or [(contour, {"raffinement": "aucune_estimation_v3"})]
+            elif properties.get("support") not in {"local", "extrapolation_hors_zone"}:
+                fragments = mesures or [(contour, {"raffinement": "appui_v3_conserve"})]
+            elif not capteurs:
+                fragments = [(contour, {"raffinement": "aucun_capteur_conserve"})]
+            elif len(mesures) > 1:
+                # Garder le morceau de chaque capteur quand plusieurs ancrages
+                # directs de la V3 se trouvent dans cette sous-zone.
+                fragments = mesures
+            else:
+                mesure = mesures[0][1] if mesures else None
+                fragments = _raffiner_bordures(index, features, contours, voisinages, protection, largeur, mesure)
         published = list(_enregistrer_fragments(source, identifier, fragments))
         output.extend(published)
         if any(f["properties"]["raffinement"] == "melange_voisine" for f in published):

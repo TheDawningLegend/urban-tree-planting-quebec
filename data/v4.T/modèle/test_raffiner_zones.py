@@ -104,6 +104,33 @@ class TestRaffinement(unittest.TestCase):
             else:
                 self.assertGreaterEqual(geometry.distance(Point(100, 500)), 500)
 
+    def test_ancrage_local_de_la_v3_prime_sur_ancien_usage(self):
+        origine = zone("c", box(0, 0, 1000, 1000), 8, usage="inconnu")
+        origine["properties"].update(support="local", station_id="retenu", local_station_ids=["retenu"])
+        stations = [station("retenu", 100, 500, 8), station("non-rattache", 900, 500, 30, usage="inconnu")]
+        result, _ = raffiner([origine], stations)
+        self.assertEqual(len(result["features"]), 1)
+        source = result["features"][0]["properties"]
+        self.assertEqual(source["station_id"], "retenu")
+        self.assertEqual(source["raffinement"], "mesure_conservee")
+        self.assertEqual(source["pm25"], 8)
+
+    def test_melange_route_zone_de_la_v3_est_conserve(self):
+        origine = zone("c", box(0, 0, 2000, 1000), 6.5)
+        provenance = {"pm25_zone": 5, "pm25_route": 8}
+        origine["properties"].update(support="interpolation_zone_route", local_station_ids=[],
+                                    zone_route_interpolation=provenance)
+        voisine = zone("b", box(2000, 0, 2400, 1000), 20)
+        stations = [station("bord-route", 100, 500, 8, road=1)]
+        result, _ = raffiner([origine, voisine], stations)
+        enfants = [f for f in result["features"] if f["properties"]["parent_subzone_id"] == "c"]
+        self.assertEqual(len(enfants), 1)
+        self.assertEqual(enfants[0]["geometry"], origine["geometry"])
+        source = enfants[0]["properties"]
+        self.assertEqual(source["raffinement"], "melange_route_zone_conserve")
+        self.assertEqual(source["zone_route_interpolation"], provenance)
+        self.assertEqual(source["pm25"], 6.5)
+
 
 if __name__ == "__main__":
     unittest.main()
