@@ -6,18 +6,22 @@ Opens a window with the map of the aerial tiles of a flight on the left and a
 sidebar on the right. Drag to pan and scroll to zoom. In the sidebar, choose
 the imagery (any flight of FLIGHTS on disk) and the model (any file of
 data/models/), then "Detect on visible area" runs the model on what is in
-view and shows the predicted classes on top. "Export figure" saves the view to
+view and shows the predicted classes on top, as pixels or as plantable zones
+(click a zone for its stats). "Export figure" saves the view to
 data/figures/ for the poster.
 """
 import sys
 import traceback
 
+import matplotlib
 import matplotlib.pyplot as plt
 import numpy as np
 import rasterio
 from matplotlib import patheffects
+from matplotlib.collections import PatchCollection
 from matplotlib.colors import ListedColormap
-from matplotlib.patches import Patch
+from matplotlib.patches import Patch, PathPatch
+from matplotlib.path import Path as MplPath
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.figure import Figure
 from PyQt6.QtCore import Qt
@@ -25,8 +29,12 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QL
                              QPushButton, QSlider, QSplitter, QVBoxLayout, QWidget)
 from rasterio.enums import Resampling
 from rasterio.merge import merge
+from shapely.geometry import Point, Polygon
+from shapely.geometry.polygon import orient
 
+from analysis.zones import PLANTABLE, TREE, plantable_zones
 from common import CLASS_NAMES, COLOURS, DATA_DIR, FLIGHTS, MODELS_DIR, RESOLUTION
+
 # Small downsampled copies of the aerial tiles, so the whole mosaic can be
 # shown without decoding every full-resolution file each time.
 PREVIEW_DIR = DATA_DIR / "preview"
@@ -118,6 +126,48 @@ def class_legend(shares):
             for c, name, share in zip(COLOURS, CLASS_NAMES, shares)]
 
 
+def polygon_path(geometry):
+    """matplotlib path of a shapely polygon or multipolygon, holes included."""
+    # Exteriors counter-clockwise and holes clockwise, so the holes stay empty.
+    polygons = [orient(p) for p in getattr(geometry, "geoms", [geometry])
+                if isinstance(p, Polygon) and not p.is_empty]
+    rings = [r for p in polygons for r in (p.exterior, *p.interiors)]
+    if not rings:
+        return MplPath(np.empty((0, 2)))
+    vertices = np.concatenate([np.asarray(r.coords) for r in rings])
+    codes = np.concatenate([[MplPath.MOVETO] + [MplPath.LINETO] * (len(r.coords) - 2)
+                            + [MplPath.CLOSEPOLY] for r in rings])
+    return MplPath(vertices, codes)
+
+
+def zone_colours(zones, opacity):
+    """Face colours of the patches of zone_patches: plantable, then trees, then outlines."""
+    plantable = matplotlib.colors.to_rgba(COLOURS[PLANTABLE], opacity)
+    tree = matplotlib.colors.to_rgba(COLOURS[TREE], opacity)
+    return [plantable] * len(zones) + [tree] * len(zones) + [(0, 0, 0, 0)] * len(zones)
+
+
+def zone_patches(zones, opacity, **kwargs):
+    """Patches of the plantable `zones` (see analysis/zones.py): their plantable
+    part in yellow, their trees in green, and their outlines."""
+    paths = ([polygon_path(z["geometry"].difference(z["trees"])) for z in zones]
+             + [polygon_path(z["trees"]) for z in zones]
+             + [polygon_path(z["geometry"]) for z in zones])
+    edges = ["none"] * (2 * len(zones)) + ["black"] * len(zones)
+    return PatchCollection([PathPatch(p) for p in paths], facecolor=zone_colours(zones, opacity),
+                           edgecolor=edges, linewidth=0.8, **kwargs)
+
+
+def zone_legend(zones):
+    """Legend handles of the plantable zones, with their number, total surface and trees."""
+    area = sum(z["area"] for z in zones)
+    trees = sum(z["area"] * z["shares"][TREE] for z in zones)
+    return [Patch(facecolor=COLOURS[PLANTABLE], edgecolor="black",
+                  label=f"{len(zones)} plantable zones ({area / 1e4:.2f} ha)"),
+            Patch(facecolor=COLOURS[TREE], edgecolor="black",
+                  label=f"trees in them ({trees / area if area else 0:.0%})")]
+
+
 def add_scale_bar(ax):
     """Draw a white scale bar in the lower left corner of a map in metres."""
     x0, x1 = ax.get_xlim()
@@ -135,16 +185,18 @@ def add_scale_bar(ax):
             va="bottom", path_effects=[patheffects.withStroke(linewidth=3, foreground="black")])
 
 
-def save_figure(path, view, image, extent, classes=None, classes_extent=None, opacity=0.6):
+def save_figure(path, view, image, extent, classes=None, classes_extent=None, opacity=0.6,
+                zones=None):
     """Save a figure of the area `view` (x0, y0, x1, y1) to `path` as PNG and PDF.
 
     One panel with the aerial `image` (RGBA, with its imshow `extent`), plus a
     second one with the predicted `classes` on top when given, and a legend
-    with the share of each class in the view. Both panels have a scale bar;
-    there is no title, the poster gives it.
+    with the share of each class in the view, or with the plantable `zones`
+    instead when given. Both panels have a scale bar; there is no title, the
+    poster gives it.
     """
     x0, y0, x1, y1 = view
-    panels = 1 if classes is None else 2
+    panels = 1 if classes is None and zones is None else 2
     with plt.rc_context({"font.size": 14}):
         fig, axes = plt.subplots(1, panels, squeeze=False, layout="constrained",
                                  figsize=(7 * panels, 7 * (y1 - y0) / (x1 - x0) + 0.8))
@@ -154,7 +206,10 @@ def save_figure(path, view, image, extent, classes=None, classes_extent=None, op
             ax.set_ylim(y0, y1)
             ax.set_axis_off()
             add_scale_bar(ax)
-        if classes is not None:
+        if zones is not None:
+            axes[0, 1].add_collection(zone_patches(zones, opacity))
+            fig.legend(handles=zone_legend(zones), loc="outside lower center", ncol=2, frameon=False)
+        elif classes is not None:
             cmap = class_colours()
             axes[0, 1].imshow(classes, extent=classes_extent, cmap=cmap, vmin=-0.5,
                               vmax=cmap.N - 0.5, interpolation="nearest", alpha=opacity)
@@ -192,6 +247,12 @@ class MapView:
                                               interpolation="nearest", visible=False)
         self.legend = None
         self.bounds = {}
+        # Last detection: classes on their grid, the zones once grouped, and how
+        # they are shown ('pixels' or 'zones').
+        self.classes = self.transform = self.zones = None
+        self.display, self.visible, self.opacity = "pixels", True, 0.6
+        self.zone_artist = self.selected_artist = None
+        self.on_click = None  # called with (x, y) on a click without dragging
 
         self.timer = self.canvas.new_timer(interval=250)
         self.timer.single_shot = True
@@ -241,6 +302,7 @@ class MapView:
                 or (toolbar is not None and toolbar.mode)):  # leave the toolbar modes alone
             return
         self.drag = (event.x, event.y, self.ax.get_xlim(), self.ax.get_ylim())
+        self.press = (event.x, event.y, event.xdata, event.ydata)
 
     def drag_to(self, event):
         if self.drag is None:
@@ -253,7 +315,11 @@ class MapView:
         self.ax.set_ylim(y0 - dy, y1 - dy)
         self.canvas.draw_idle()
 
-    def end_drag(self, _event):
+    def end_drag(self, event):
+        if self.drag is not None and self.on_click is not None:
+            x, y, xdata, ydata = self.press
+            if abs(event.x - x) < 4 and abs(event.y - y) < 4:  # a click, not a pan
+                self.on_click(xdata, ydata)
         self.drag = None
 
     def zoom(self, event):
@@ -314,34 +380,75 @@ class MapView:
         return np.moveaxis(data, 0, -1), grid_extent(transform, data.shape[1:])
 
     def show_classes(self, classes, transform):
-        """Draw the predicted `classes` (masked array on `transform`) with a legend."""
+        """Keep the predicted `classes` (masked array on `transform`) and draw them."""
+        self.classes, self.transform, self.zones = classes, transform, None
         cmap = class_colours()
         self.prediction_view.set_data(classes)
         self.prediction_view.set_cmap(cmap)
         self.prediction_view.set_clim(-0.5, cmap.N - 0.5)
         self.prediction_view.set_extent(grid_extent(transform, classes.shape))
-        shares = class_shares(classes, cmap.N)
-        if self.legend is not None:
-            self.legend.remove()
-        self.legend = self.ax.legend(handles=class_legend(shares), loc="upper right",
-                                     title="Prediction", framealpha=0.8)
-        self.show_detection(True)
-        return shares
+        self.set_zones(None)
+        return class_shares(classes, cmap.N)
 
-    def show_detection(self, visible):
-        self.prediction_view.set_visible(visible and self.legend is not None)
-        if self.legend is not None:
-            self.legend.set_visible(visible)
+    def set_zones(self, zones):
+        """Keep the plantable `zones` of the last detection and redraw it."""
+        self.zones = zones
+        if self.zone_artist is not None:
+            self.zone_artist.remove()
+            self.zone_artist = None
+        if zones:
+            self.zone_artist = self.ax.add_collection(zone_patches(zones, self.opacity, zorder=4))
+        self.select_zone(None)
+        self.redraw_detection()
+
+    def select_zone(self, zone):
+        """Outline `zone` (or nothing) on top of the others."""
+        if self.selected_artist is not None:
+            self.selected_artist.remove()
+            self.selected_artist = None
+        if zone is not None:
+            self.selected_artist = self.ax.add_patch(PathPatch(
+                polygon_path(zone["geometry"]), fill=False, edgecolor="red", linewidth=2.5,
+                zorder=5))
         self.canvas.draw_idle()
 
-    def clear_detection(self):
+    def zone_at(self, x, y):
+        """The zone containing the map point (x, y), or None."""
+        point = Point(x, y)
+        return next((z for z in self.zones or [] if z["geometry"].contains(point)), None)
+
+    def redraw_detection(self):
+        """Show the last detection as pixels or zones (or hide it), with its legend."""
         if self.legend is not None:
             self.legend.remove()
             self.legend = None
-        self.prediction_view.set_visible(False)
+        zones = self.display == "zones" and self.zones is not None
+        shown = self.visible and self.classes is not None
+        self.prediction_view.set_visible(shown and not zones)
+        if self.zone_artist is not None:
+            self.zone_artist.set_visible(shown and zones)
+        if self.selected_artist is not None:
+            self.selected_artist.set_visible(shown and zones)
+        if shown:
+            handles = (zone_legend(self.zones) if zones
+                       else class_legend(class_shares(self.classes, len(CLASS_NAMES))))
+            self.legend = self.ax.legend(handles=handles, loc="upper right",
+                                         title="Prediction", framealpha=0.8)
+        self.canvas.draw_idle()
+
+    def show_detection(self, visible):
+        self.visible = visible
+        self.redraw_detection()
+
+    def clear_detection(self):
+        self.classes = self.transform = None
+        self.set_zones(None)
 
     def set_opacity(self, value):
+        self.opacity = value
         self.prediction_view.set_alpha(value)
+        if self.zone_artist is not None:
+            self.zone_artist.set_facecolor(zone_colours(self.zones, value))
         self.canvas.draw_idle()
 
     def render(self):
@@ -385,6 +492,7 @@ class ViewerWindow(QMainWindow):
         self.source = QLabel()
         self.statusBar().addPermanentWidget(self.source)
         self.map = MapView(self.set_status, self.source.setText)
+        self.map.on_click = self.click_zone
         map_panel = QWidget()
         map_layout = QVBoxLayout(map_panel)
         map_layout.setContentsMargins(0, 0, 0, 0)
@@ -412,6 +520,15 @@ class ViewerWindow(QMainWindow):
         self.map.set_opacity(0.6)
         detect = QPushButton("Detect on visible area")
         detect.clicked.connect(self.detect)
+        self.display = QComboBox()
+        self.display.addItem("Pixels (classes)", "pixels")
+        self.display.addItem("Plantable zones", "zones")
+        self.display.setToolTip("Zones merge the connected plantable pixels, smooth their edges "
+                                "and drop the tiny ones, and include the trees inside them or "
+                                "on their edge; click a zone for its stats")
+        self.display.currentIndexChanged.connect(self.set_display)
+        self.zone_info = QLabel("Click a zone for its stats")
+        self.zone_info.setWordWrap(True)
         self.show_detection = QCheckBox("Show detection")
         self.show_detection.setChecked(True)
         self.show_detection.toggled.connect(self.map.show_detection)
@@ -427,8 +544,10 @@ class ViewerWindow(QMainWindow):
         form.addRow("Model", self.models)
         form.addRow(self.tta)
         form.addRow(detect)
+        form.addRow("Display", self.display)
         form.addRow("Prediction opacity", self.opacity)
         form.addRow(self.show_detection)
+        form.addRow(self.zone_info)
         form.addRow(export)
 
         splitter = QSplitter()
@@ -503,13 +622,48 @@ class ViewerWindow(QMainWindow):
             classes = predict_image(self.model, self.device, image, tta)
             classes = np.ma.masked_where(~image.any(0), classes)  # no imagery: transparent
             shares = self.map.show_classes(classes, transform)
-            self.map.show_detection(self.show_detection.isChecked())
+            self.zone_info.setText("Click a zone for its stats")
+            if self.map.display == "zones":
+                self.map.set_zones(plantable_zones(classes, transform))
         except Exception as error:  # an exception escaping a Qt slot would end the app
             traceback.print_exc()
             self.done(f"Detection failed: {error}")
             return
         self.done(f"Detected on {area / 1e6:.2f} km² with {path.name}{' and TTA' if tta else ''}: "
                   f"{shares[1]:.0%} plantable")
+
+    def set_display(self):
+        """Show the last detection as pixels or zones, grouping the zones the first time."""
+        self.map.display = self.display.currentData()
+        if self.map.display == "zones" and self.map.classes is not None and self.map.zones is None:
+            self.busy("Grouping the plantable pixels into zones...")
+            try:
+                self.map.set_zones(plantable_zones(self.map.classes, self.map.transform))
+            except Exception as error:
+                traceback.print_exc()
+                self.done(f"Zones failed: {error}")
+                return
+            zones = self.map.zones
+            self.done(f"{len(zones)} plantable zones, {sum(z['area'] for z in zones):,.0f} m²")
+        self.map.redraw_detection()
+
+    def click_zone(self, x, y):
+        """Select the zone under a click and show its stats in the sidebar."""
+        if self.map.display != "zones" or not self.map.zones:
+            return
+        zone = self.map.zone_at(x, y)
+        self.map.select_zone(zone)
+        if zone is None:
+            self.zone_info.setText("Click a zone for its stats")
+            return
+        rank = self.map.zones.index(zone) + 1
+        area, shares = zone["area"], zone["shares"]
+        classes = "\n".join(f"  {name}: {share:.0%} ({share * area:,.0f} m²)"
+                            for name, share in zip(CLASS_NAMES, shares))
+        self.zone_info.setText(f"Zone {rank} of {len(self.map.zones)} (by surface)\n"
+                               f"Surface: {area:,.0f} m²\n"
+                               f"Tree cover: {shares[TREE]:.0%}\n"
+                               f"Predicted classes inside:\n{classes}")
 
     def export(self):
         """Save the visible area as a figure for the poster, in data/figures/.
@@ -531,17 +685,21 @@ class ViewerWindow(QMainWindow):
         # No imagery (black) is transparent rather than black on the poster.
         image = np.dstack([image, np.where(image.any(-1), 255, 0).astype(np.uint8)])
 
-        classes = classes_extent = None
+        classes = classes_extent = zones = None
         prediction = self.map.prediction_view
-        if prediction.get_visible():
+        if self.map.visible and self.map.classes is not None:
             left, right, bottom, top = prediction.get_extent()
             if left <= x0 and right >= x1 and bottom <= y0 and top >= y1:
-                classes = prediction.get_array()
-                classes_extent = (left, right, bottom, top)
+                if self.map.display == "zones" and self.map.zones is not None:
+                    zones = self.map.zones
+                else:
+                    classes = prediction.get_array()
+                    classes_extent = (left, right, bottom, top)
 
         FIGURES_DIR.mkdir(parents=True, exist_ok=True)
         path = FIGURES_DIR / f"view_{x0:.0f}_{y0:.0f}_{(x1 - x0) / 1000:.1f}km"
-        save_figure(path, view, image, extent, classes, classes_extent, self.opacity.value() / 100)
+        save_figure(path, view, image, extent, classes, classes_extent, self.opacity.value() / 100,
+                    zones)
         self.done(f"Exported {path}.png and .pdf")
 
 
