@@ -1,0 +1,25 @@
+{
+  "version": 5,
+  "annee_pm25": 2025,
+  "unite_pm25": "µg/m³",
+  "modele": "Prolongement par la valeur de sous-zone la plus proche, puis noyau gaussien",
+  "source_v4": "donnees_pm25_quebec_v4.geojson.gz",
+  "sha256_source_v4": "a3adab77eca3dcaba41b857504929a2304c8394b33de79220cc85e8bb17c977e",
+  "grid_nodes": 348466,
+  "municipal_nodes": 186671,
+  "source_nodes": 160431,
+  "completed_nodes": 26240,
+  "source_polygons": 221,
+  "retained_stations": 25,
+  "overlapping_station_pairs": 1,
+  "coincident_station_pairs": 0,
+  "pm25_range": [
+    3.690020619563543,
+    9.040713036692349
+  ],
+  "max_source_distance_m": 922,
+  "step_m": 50,
+  "sigma_m": 225,
+  "anchor_radius_m": 100,
+  "transition_m": 100
+}

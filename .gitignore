@@ -249,6 +249,14 @@ data/**
 !/data/v4.T/README.md
 !/data/v4.T/resultats_v4.json
 !/data/v4.T/modèle/*.py
+!/data/v5.T/*.py
+!/data/v5.T/*.js
+!/data/v5.T/*.css
+!/data/v5.T/*.html
+!/data/v5.T/README.md
+!/data/v5.T/resultats_v5.json
+!/data/v5.T/modèle/*.py
+!/data/interpretation/README.md
 
 # Claude Code
 .claude/
