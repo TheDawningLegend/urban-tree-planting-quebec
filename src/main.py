@@ -29,10 +29,12 @@ from PyQt6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFormLayout, QL
                              QPushButton, QSlider, QSplitter, QVBoxLayout, QWidget)
 from rasterio.enums import Resampling
 from rasterio.merge import merge
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
+from shapely.geometry.polygon import orient
 
-from analysis.zones import PLANTABLE, plantable_zones
+from analysis.zones import PLANTABLE, TREE, plantable_zones
 from common import CLASS_NAMES, COLOURS, DATA_DIR, FLIGHTS, MODELS_DIR, RESOLUTION
+
 # Small downsampled copies of the aerial tiles, so the whole mosaic can be
 # shown without decoding every full-resolution file each time.
 PREVIEW_DIR = DATA_DIR / "preview"
@@ -124,27 +126,46 @@ def class_legend(shares):
             for c, name, share in zip(COLOURS, CLASS_NAMES, shares)]
 
 
-def polygon_path(polygon):
-    """matplotlib path of a shapely polygon, holes included."""
-    rings = [polygon.exterior, *polygon.interiors]
+def polygon_path(geometry):
+    """matplotlib path of a shapely polygon or multipolygon, holes included."""
+    # Exteriors counter-clockwise and holes clockwise, so the holes stay empty.
+    polygons = [orient(p) for p in getattr(geometry, "geoms", [geometry])
+                if isinstance(p, Polygon) and not p.is_empty]
+    rings = [r for p in polygons for r in (p.exterior, *p.interiors)]
+    if not rings:
+        return MplPath(np.empty((0, 2)))
     vertices = np.concatenate([np.asarray(r.coords) for r in rings])
     codes = np.concatenate([[MplPath.MOVETO] + [MplPath.LINETO] * (len(r.coords) - 2)
                             + [MplPath.CLOSEPOLY] for r in rings])
     return MplPath(vertices, codes)
 
 
+def zone_colours(zones, opacity):
+    """Face colours of the patches of zone_patches: plantable, then trees, then outlines."""
+    plantable = matplotlib.colors.to_rgba(COLOURS[PLANTABLE], opacity)
+    tree = matplotlib.colors.to_rgba(COLOURS[TREE], opacity)
+    return [plantable] * len(zones) + [tree] * len(zones) + [(0, 0, 0, 0)] * len(zones)
+
+
 def zone_patches(zones, opacity, **kwargs):
-    """Filled, outlined patches of the plantable `zones` (see analysis/zones.py)."""
-    fill = matplotlib.colors.to_rgba(COLOURS[PLANTABLE], opacity)
-    return PatchCollection([PathPatch(polygon_path(z["geometry"])) for z in zones],
-                           facecolor=fill, edgecolor="black", linewidth=0.8, **kwargs)
+    """Patches of the plantable `zones` (see analysis/zones.py): their plantable
+    part in yellow, their trees in green, and their outlines."""
+    paths = ([polygon_path(z["geometry"].difference(z["trees"])) for z in zones]
+             + [polygon_path(z["trees"]) for z in zones]
+             + [polygon_path(z["geometry"]) for z in zones])
+    edges = ["none"] * (2 * len(zones)) + ["black"] * len(zones)
+    return PatchCollection([PathPatch(p) for p in paths], facecolor=zone_colours(zones, opacity),
+                           edgecolor=edges, linewidth=0.8, **kwargs)
 
 
 def zone_legend(zones):
-    """Legend handle of the plantable zones, with their number and total surface."""
+    """Legend handles of the plantable zones, with their number, total surface and trees."""
     area = sum(z["area"] for z in zones)
+    trees = sum(z["area"] * z["shares"][TREE] for z in zones)
     return [Patch(facecolor=COLOURS[PLANTABLE], edgecolor="black",
-                  label=f"{len(zones)} plantable zones ({area / 1e4:.2f} ha)")]
+                  label=f"{len(zones)} plantable zones ({area / 1e4:.2f} ha)"),
+            Patch(facecolor=COLOURS[TREE], edgecolor="black",
+                  label=f"trees in them ({trees / area if area else 0:.0%})")]
 
 
 def add_scale_bar(ax):
@@ -187,7 +208,7 @@ def save_figure(path, view, image, extent, classes=None, classes_extent=None, op
             add_scale_bar(ax)
         if zones is not None:
             axes[0, 1].add_collection(zone_patches(zones, opacity))
-            fig.legend(handles=zone_legend(zones), loc="outside lower center", frameon=False)
+            fig.legend(handles=zone_legend(zones), loc="outside lower center", ncol=2, frameon=False)
         elif classes is not None:
             cmap = class_colours()
             axes[0, 1].imshow(classes, extent=classes_extent, cmap=cmap, vmin=-0.5,
@@ -427,7 +448,7 @@ class MapView:
         self.opacity = value
         self.prediction_view.set_alpha(value)
         if self.zone_artist is not None:
-            self.zone_artist.set_facecolor(matplotlib.colors.to_rgba(COLOURS[PLANTABLE], value))
+            self.zone_artist.set_facecolor(zone_colours(self.zones, value))
         self.canvas.draw_idle()
 
     def render(self):
@@ -503,7 +524,8 @@ class ViewerWindow(QMainWindow):
         self.display.addItem("Pixels (classes)", "pixels")
         self.display.addItem("Plantable zones", "zones")
         self.display.setToolTip("Zones merge the connected plantable pixels, smooth their edges "
-                                "and drop the tiny ones; click a zone for its stats")
+                                "and drop the tiny ones, and include the trees inside them or "
+                                "on their edge; click a zone for its stats")
         self.display.currentIndexChanged.connect(self.set_display)
         self.zone_info = QLabel("Click a zone for its stats")
         self.zone_info.setWordWrap(True)
@@ -635,10 +657,13 @@ class ViewerWindow(QMainWindow):
             self.zone_info.setText("Click a zone for its stats")
             return
         rank = self.map.zones.index(zone) + 1
-        shares = "\n".join(f"  {name}: {share:.0%}" for name, share in zip(CLASS_NAMES, zone["shares"]))
+        area, shares = zone["area"], zone["shares"]
+        classes = "\n".join(f"  {name}: {share:.0%} ({share * area:,.0f} m²)"
+                            for name, share in zip(CLASS_NAMES, shares))
         self.zone_info.setText(f"Zone {rank} of {len(self.map.zones)} (by surface)\n"
-                               f"Surface: {zone['area']:,.0f} m²\n"
-                               f"Predicted classes inside:\n{shares}")
+                               f"Surface: {area:,.0f} m²\n"
+                               f"Tree cover: {shares[TREE]:.0%}\n"
+                               f"Predicted classes inside:\n{classes}")
 
     def export(self):
         """Save the visible area as a figure for the poster, in data/figures/.

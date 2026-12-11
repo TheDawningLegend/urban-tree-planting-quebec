@@ -1,30 +1,36 @@
 """Group the plantable pixels predicted by the model into zones.
 
 Connected plantable areas are merged, their edges smoothed and the tiny ones
-dropped. Each zone gets its surface and the share of each predicted class
-inside it: small patches of trees or pavement surrounded by plantable
-terrain end up inside a zone, so a zone can be partly covered already.
+dropped. The trees inside a zone's outline or on its edge (up to TREE_REACH
+from its plantable terrain) are part of the zone, as are the small patches
+of pavement surrounded by plantable terrain, so a zone can be partly covered
+already: each zone gets its surface, the share of each predicted class inside
+it (the tree share being its canopy cover) and its trees, for drawing.
 """
 import numpy as np
 from rasterio.features import rasterize, shapes, sieve
-from shapely.geometry import shape
+from shapely.geometry import Polygon, shape
+from shapely.ops import unary_union
 
 from common import CLASS_NAMES
 
 PLANTABLE = CLASS_NAMES.index("plantable")
+TREE = CLASS_NAMES.index("tree")
 MIN_ZONE_AREA = 20.0  # m²: smaller zones are dropped, smaller holes filled
 SMOOTH = 1.0          # m: radius of the closing then opening of the zone edges
+TREE_REACH = 10.0      # m: trees up to this far out from a zone are in it (about a crown radius)
 
 
 def dilate(mask, radius):
-    """Binary dilation of `mask` by a disk of `radius` pixels."""
+    """Dilation of `mask` by a disk of `radius` pixels (for labels, the largest one wins)."""
     padded = np.pad(mask, radius)
     out = np.zeros_like(mask)
     rows, cols = mask.shape
     for dy in range(-radius, radius + 1):
         for dx in range(-radius, radius + 1):
             if dx * dx + dy * dy <= radius * radius:
-                out |= padded[radius + dy:radius + dy + rows, radius + dx:radius + dx + cols]
+                np.maximum(out, padded[radius + dy:radius + dy + rows, radius + dx:radius + dx + cols],
+                           out=out)
     return out
 
 
@@ -32,23 +38,28 @@ def erode(mask, radius):
     return ~dilate(~mask, radius)
 
 
-def plantable_zones(classes, transform, min_area=MIN_ZONE_AREA, smooth=SMOOTH):
-    """Zones of plantable terrain in a predicted class map.
+def plantable_zones(classes, transform, min_area=MIN_ZONE_AREA, smooth=SMOOTH,
+                    tree_reach=TREE_REACH):
+    """Zones of plantable terrain in a predicted class map, with the trees inside.
 
     `classes` is a masked array of class values (masked where there is no
     imagery) on the grid `transform`. Returns a list of dicts, largest first:
-    'geometry' (shapely polygon in the map CRS), 'area' (m²) and 'shares'
-    (share of each class of CLASS_NAMES among the zone's pixels).
+    'geometry' (shapely polygon in the map CRS), 'area' (m², trees included),
+    'shares' (share of each class of CLASS_NAMES among the zone's pixels) and
+    'trees' (the zone's tree pixels as a shapely geometry, empty if none).
     """
     pixel = abs(transform.a)
-    plantable = (np.asarray(classes) == PLANTABLE) & ~np.ma.getmaskarray(classes)
+    valid = ~np.ma.getmaskarray(classes)
+    values = np.asarray(classes)
+    plantable = (values == PLANTABLE) & valid
     # Closing then opening by a disk, on the pixels (much faster than buffering
     # the polygons): fills narrow gaps and notches, cuts thin links and spurs.
     radius = max(1, round(smooth / pixel))
     plantable = erode(dilate(plantable, radius), radius)
     plantable = dilate(erode(plantable, radius), radius)
     # Drop plantable islands and fill holes smaller than min_area.
-    plantable = sieve(plantable.astype(np.uint8), size=max(1, round(min_area / pixel ** 2)))
+    min_pixels = max(1, round(min_area / pixel ** 2))
+    plantable = sieve(plantable.astype(np.uint8), size=min_pixels)
     # Polygons of the plantable pixels, their staircase edges simplified.
     polygons = (shape(geometry).simplify(pixel) for geometry, _ in
                 shapes(plantable, mask=plantable.astype(bool), transform=transform))
@@ -57,12 +68,46 @@ def plantable_zones(classes, transform, min_area=MIN_ZONE_AREA, smooth=SMOOTH):
     if not zones:
         return []
 
+    # Add the trees: a zone is its plantable pixels plus the tree pixels in its
+    # holes or up to tree_reach outside it (the crowns on its edge). Smaller
+    # zones are burnt last, so a zone lying in the hole of another keeps its
+    # own pixels.
+    outline = rasterize(((Polygon(z.exterior), i + 1) for i, z in enumerate(zones)),
+                        out_shape=values.shape, transform=transform, dtype="int32")
+    # Repeated small dilations: much faster than one by a large disk.
+    near = outline
+    for _ in range(max(0, round(tree_reach / pixel / 2))):
+        near = dilate(near, 2)
+    near = np.where(outline > 0, outline, near)
+    inside = valid & (((outline > 0) & plantable.astype(bool)) | ((near > 0) & (values == TREE)))
+    ids = np.where(inside, near, 0).astype("int32")
+    # Fill the holes left smaller than min_area (pavement beside a tree, say).
+    ids = sieve(ids, size=min_pixels)
+    # A zone can come out in pieces (trees across a road from it, or on the far
+    # side of a building in its hole): keep the piece with most of the zone's plantable terrain.
+    pieces = {}
+    for geometry, i in shapes(ids, mask=ids > 0, transform=transform):
+        piece = shape(geometry).simplify(pixel)
+        if piece.is_valid:
+            pieces.setdefault(int(i), []).append(piece)
+    kept = {i: max(found, key=lambda p: p.intersection(zones[i - 1]).area)
+            for i, found in pieces.items()}
+    zones = sorted(kept.values(), key=lambda p: -p.area)
+
     # Share of each class in each zone, from the pixels whose centre is inside it.
-    ids = rasterize(((z, i + 1) for i, z in enumerate(zones)), out_shape=classes.shape,
+    ids = rasterize(((z, i + 1) for i, z in enumerate(zones)), out_shape=values.shape,
                     transform=transform, dtype="int32")
-    valid = ~np.ma.getmaskarray(classes) & (ids > 0)
+    inside = valid & (ids > 0)
     n = len(CLASS_NAMES)
-    counts = np.bincount(ids[valid] * n + np.asarray(classes)[valid],
+    counts = np.bincount(ids[inside] * n + values[inside],
                          minlength=(len(zones) + 1) * n).reshape(-1, n)[1:]
     shares = counts / np.maximum(counts.sum(1, keepdims=True), 1)
-    return [{"geometry": z, "area": z.area, "shares": s} for z, s in zip(zones, shares)]
+
+    # The trees of each zone, as polygons clipped to it (for drawing).
+    trees = {}
+    tree_ids = np.where(inside & (values == TREE), ids, 0).astype("int32")
+    for geometry, i in shapes(tree_ids, mask=tree_ids > 0, transform=transform):
+        trees.setdefault(int(i), []).append(shape(geometry).simplify(pixel))
+    trees = [unary_union(trees.get(i + 1, [])).intersection(z) for i, z in enumerate(zones)]
+    return [{"geometry": z, "area": z.area, "shares": s, "trees": t}
+            for z, s, t in zip(zones, shares, trees)]
