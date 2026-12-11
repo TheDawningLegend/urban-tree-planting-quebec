@@ -6,11 +6,14 @@ Cette note prépare l’analyse des emplacements de plantation à Québec. Les �
 
 | Source | Rôle |
 | --- | --- |
-| [Export V3](../../figures/donnees_pm25_quebec_v3.geojson.gz) et [export V4](../../figures/donnees_pm25_quebec_v4.geojson.gz) | Polygones PM2,5, routes, capteurs, provenance et limites. La V4 contient les sous-zones V3 et les sous-sous-zones V4. |
-| [Surface V5](../../figures/surface_pm25_quebec_v5.json.gz) | Échantillonnage du PM2,5 de référence aux emplacements candidats et résumé par site. |
+| [Export V4](data/donnees_pm25_quebec_v4.geojson.gz) | Polygones PM2,5, routes, capteurs, provenance et limites. La V4 contient les sous-zones V3 et les sous-sous-zones V4. |
+| [Surface V5](data/surface_pm25_quebec_v5.json.gz) | Échantillonnage du PM2,5 de référence aux emplacements candidats et résumé par site. |
+| [Bilan V4](data/resultats_v4.json) et [bilan V5](data/resultats_v5.json) | Paramètres, provenance et indicateurs de couverture des deux versions. |
 | [Branche `feature/plantable-zones` au commit `a233819`](https://github.com/TheDawningLegend/urban-tree-planting-quebec/tree/a23381972345a9d9a3404ab3d01decec80a9cf3f) | Délimitation des zones candidates par imagerie et mesure du couvert végétal existant. |
 | [Canopée INSPQ 2022](https://www.donneesquebec.ca/recherche/dataset/canopee-des-six-rmr-du-quebec), [canopée municipale 2020](https://www.donneesquebec.ca/recherche/dataset/canopee-2020) et [inventaire municipal des arbres](https://www.donneesquebec.ca/recherche/dataset/vque_26) | Sources pour comparer le couvert à celui prédit, ou renseigner les arbres individuels là où l’inventaire est disponible. Garder le millésime et l’emprise de chaque source. |
 | [Traitement PM2,5](../../src/download_traitement_pm25.R) | Mesures quotidiennes RevolvAir et météo à utiliser pour l’analyse statistique, avec les contrôles qualité existants. |
+
+Le sous-dossier `data/` contient une copie des sorties V4 et V5 pour les jointures. Après une régénération de la carte, actualiser les deux exports et leurs bilans ensemble. Pour lire le PM2,5 à une coordonnée WGS84 avec la règle des 100 m autour des capteurs, utiliser la fonction `sample_surface`. [Module de lecture V5](../v5.T/mod%C3%A8le/surface_pm25.py)
 
 ### Ce que fournit la branche des zones plantables
 

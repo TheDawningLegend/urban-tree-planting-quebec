@@ -257,6 +257,10 @@ data/**
 !/data/v5.T/resultats_v5.json
 !/data/v5.T/modèle/*.py
 !/data/interpretation/README.md
+!/data/interpretation/data/donnees_pm25_quebec_v4.geojson.gz
+!/data/interpretation/data/surface_pm25_quebec_v5.json.gz
+!/data/interpretation/data/resultats_v4.json
+!/data/interpretation/data/resultats_v5.json
 
 # Claude Code
 .claude/
