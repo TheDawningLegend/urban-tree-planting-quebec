@@ -18,7 +18,7 @@ PLANTABLE = CLASS_NAMES.index("plantable")
 TREE = CLASS_NAMES.index("tree")
 MIN_ZONE_AREA = 20.0  # m²: smaller zones are dropped, smaller holes filled
 SMOOTH = 1.0          # m: radius of the closing then opening of the zone edges
-TREE_REACH = 10.0      # m: trees up to this far out from a zone are in it (about a crown radius)
+TREE_REACH = 10.0     # m: trees up to this far out from a zone are in it (about a crown radius)
 
 
 def dilate(mask, radius):
@@ -36,6 +36,33 @@ def dilate(mask, radius):
 
 def erode(mask, radius):
     return ~dilate(~mask, radius)
+
+
+def touching(ids):
+    """Pairs (a, b) of different non-zero labels of `ids` on neighbouring pixels."""
+    pairs = set()
+    for first, second in ((ids[:, :-1], ids[:, 1:]), (ids[:-1], ids[1:])):
+        found = (first != second) & (first > 0) & (second > 0)
+        pairs.update(zip(first[found].tolist(), second[found].tolist()))
+    return pairs
+
+
+def main_pieces(ids, plantable_of, transform):
+    """The main piece of each zone of the label raster `ids`, as {label: polygon},
+    and a list of the other pieces.
+
+    A zone can come out in pieces (trees across a road from it, or on the far
+    side of a building in its hole): its main piece is the one with most of
+    its plantable terrain `plantable_of[label]`.
+    """
+    pieces = {}
+    for geometry, i in shapes(ids, mask=ids > 0, transform=transform):
+        pieces.setdefault(int(i), []).append(shape(geometry))
+    kept = {i: found[0] if len(found) == 1 else
+            max(found, key=lambda p: p.intersection(plantable_of[i]).area)
+            for i, found in pieces.items()}
+    others = [p for i, found in pieces.items() for p in found if p is not kept[i]]
+    return kept, others
 
 
 def plantable_zones(classes, transform, min_area=MIN_ZONE_AREA, smooth=SMOOTH,
@@ -83,16 +110,40 @@ def plantable_zones(classes, transform, min_area=MIN_ZONE_AREA, smooth=SMOOTH,
     ids = np.where(inside, near, 0).astype("int32")
     # Fill the holes left smaller than min_area (pavement beside a tree, say).
     ids = sieve(ids, size=min_pixels)
-    # A zone can come out in pieces (trees across a road from it, or on the far
-    # side of a building in its hole): keep the piece with most of the zone's plantable terrain.
-    pieces = {}
-    for geometry, i in shapes(ids, mask=ids > 0, transform=transform):
-        piece = shape(geometry).simplify(pixel)
-        if piece.is_valid:
-            pieces.setdefault(int(i), []).append(piece)
-    kept = {i: max(found, key=lambda p: p.intersection(zones[i - 1]).area)
-            for i, found in pieces.items()}
-    zones = sorted(kept.values(), key=lambda p: -p.area)
+    kept, others = main_pieces(ids, {i + 1: z for i, z in enumerate(zones)}, transform)
+    # A piece cut off from its zone but touching another zone's main piece
+    # (the far side of a crown shared by two zones) goes to that zone.
+    n = len(zones)
+    ids = rasterize([(p, i) for i, p in kept.items()]
+                    + [(p, n + 1 + k) for k, p in enumerate(others)],
+                    out_shape=values.shape, transform=transform, dtype="int32")
+    owner = np.zeros(n + len(others) + 1, dtype="int32")
+    owner[:n + 1] = np.arange(n + 1)
+    for a, b in touching(ids):
+        if a <= n < b and owner[b] == 0:
+            owner[b] = a
+    ids = owner[ids]
+
+    # Merge the zones split by trees (a crown across a lawn strip): those whose
+    # main pieces touch and whose plantable terrain is at most tree_reach apart.
+    root = np.arange(len(zones) + 1)
+
+    def find(i):
+        while root[i] != i:
+            i = root[i]
+        return i
+
+    for a, b in touching(ids):
+        if zones[a - 1].distance(zones[b - 1]) <= tree_reach:
+            root[find(a)] = find(b)
+    root = np.array([find(i) for i in range(len(root))])
+    plantable_of = {}
+    for i, z in enumerate(zones):
+        plantable_of.setdefault(int(root[i + 1]), []).append(z)
+    plantable_of = {i: unary_union(found) for i, found in plantable_of.items()}
+    kept, _ = main_pieces(root[ids].astype("int32"), plantable_of, transform)
+    zones = sorted((p.simplify(pixel) for p in kept.values()), key=lambda p: -p.area)
+    zones = [z for z in zones if z.is_valid]
 
     # Share of each class in each zone, from the pixels whose centre is inside it.
     ids = rasterize(((z, i + 1) for i, z in enumerate(zones)), out_shape=values.shape,
