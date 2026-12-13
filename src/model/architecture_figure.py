@@ -34,9 +34,9 @@ CLASS_NAMES_FR = ["arbre", "plantable", "non plantable", "eau"]
 ENCODER_COLOUR, DECODER_COLOUR, HEAD_COLOUR = "#3b6ea8", "#e08a2c", "#7b4fa0"
 TEXT, SKIP = "#222222", "#8a8a8a"
 FONT, SMALL, TITLE = 15, 14, 18  # font sizes, in points
-DX, DY = 1.55, 1.6   # spacing of the boxes, in data units
+DX, DY = 1.55, 1.48  # spacing of the boxes, in data units
 IMAGE = 3.6          # side of the input and output images
-BOTTOM = -1.15       # bottom of the images: they grow upwards
+BOTTOM = -1.05       # bottom of the images: they grow upwards
 INCH = 0.5           # figure inches per data unit
 
 
@@ -53,13 +53,13 @@ def draw(patch, prediction):
 
     def box(x, side, channels, colour, name, shift=0.0):
         """Box of a feature map, width and height on a log scale of its channels and size."""
-        w, h = 0.3 + 0.08 * np.log2(channels / 4), 0.4 + 0.18 * np.log2(side / 8)
+        w, h = 0.3 + 0.08 * np.log2(channels / 4), 0.3 + 0.13 * np.log2(side / 8)
         y = level(side)
         ax.add_patch(FancyBboxPatch((x - w / 2, y - h / 2), w, h,
                                     boxstyle="round,pad=0,rounding_size=0.05", facecolor=colour,
                                     edgecolor="none", zorder=3))
         ax.text(x + shift, y + h / 2 + 0.1, f"{name}\n{channels} × {side}²", ha="center",
-                va="bottom", fontsize=FONT, color=TEXT, linespacing=1.25, zorder=4)
+                va="bottom", fontsize=FONT, color=TEXT, linespacing=1.15, zorder=4)
         return x, y, w, h
 
     def arrow(start, end, colour=TEXT, dashed=False, corner=None):
@@ -75,18 +75,18 @@ def draw(patch, prediction):
         ax.imshow(data, extent=(x - IMAGE / 2, x + IMAGE / 2, BOTTOM, BOTTOM + IMAGE),
                   zorder=3, **kwargs)
         ax.text(x, BOTTOM + IMAGE + 0.1, caption, ha="center", va="bottom", fontsize=FONT,
-                color=TEXT, linespacing=1.25)
-        ax.text(x, BOTTOM + IMAGE + 1.12, title, ha="center", va="bottom", fontsize=FONT + 1,
+                color=TEXT)
+        ax.text(x, BOTTOM + IMAGE + 0.68, title, ha="center", va="bottom", fontsize=FONT + 1,
                 fontweight="bold", color=TEXT)
 
-    image(0, patch.transpose(1, 2, 0), "Entrée", "image aérienne RVB\n3 × 256² (0,5 m)")
+    image(0, patch.transpose(1, 2, 0), "Entrée", "image RVB 3 × 256²")
 
     # Encoder, going down: each layer halves the size.
     x = IMAGE / 2 + 0.6
     enc = []
-    for i, (name, channels, side) in enumerate([("conv 7×7", 64, 128), ("couche 1", 256, 64),
-                                                ("couche 2", 512, 32), ("couche 3", 1024, 16),
-                                                ("couche 4", 2048, 8)]):
+    for i, (name, channels, side) in enumerate([("conv 7×7", 64, 128), ("étape 1", 256, 64),
+                                                ("étape 2", 512, 32), ("étape 3", 1024, 16),
+                                                ("étape 4", 2048, 8)]):
         x += DX
         # Labels nudged right, clear of the arrow coming down on their left (not
         # the last one, which has the arrow going up to bloc 1 on its right).
@@ -115,19 +115,20 @@ def draw(patch, prediction):
     arrow((head[0] + head[2] / 2, 0), (x - IMAGE / 2, 0))
     ax.text((head[0] + head[2] / 2 + x - IMAGE / 2) / 2, 0.12, "argmax", ha="center",
             va="bottom", fontsize=SMALL, color=TEXT)
-    image(x, prediction, "Sortie", "classe de\nchaque pixel", cmap=ListedColormap(COLOURS),
+    image(x, prediction, "Sortie", "classe par pixel", cmap=ListedColormap(COLOURS),
           vmin=-0.5, vmax=len(COLOURS) - 0.5, interpolation="nearest")
 
     # Titles, key and legend.
-    ax.text(enc[2][0], 0.55, "Encodeur ResNet-50\n(préentraîné sur ImageNet)", ha="center",
+    ax.text(enc[2][0], 0.3, "Encodeur ResNet-50\n(préentraîné sur ImageNet)", ha="center",
             va="bottom", fontsize=TITLE, fontweight="bold", color=ENCODER_COLOUR,
-            linespacing=1.2)
-    ax.text((dec[1][0] + dec[2][0]) / 2, 0.55, "Décodeur U-Net", ha="center", va="bottom",
+            linespacing=1.15)
+    ax.text((dec[1][0] + dec[2][0]) / 2, 0.3, "Décodeur U-Net", ha="center", va="bottom",
             fontsize=TITLE, fontweight="bold", color=DECODER_COLOUR)
     ax.text(-IMAGE / 2, level(8) - 0.3,
             "Boîtes : canaux × taille²\n"
-            "Couches 1 à 4 : 3, 4, 6 et 3\n"
-            "   blocs bottleneck ResNet\n"
+            "Étapes 1 à 4 : 3, 4, 6 et 3 blocs\n"
+            "   bottleneck de 3 convolutions,\n"
+            "   49 couches avec la conv 7×7\n"
             "Blocs : suréchantillonnage ×2,\n"
             "   concaténation, 2 × conv 3×3\n"
             "32,5 M de paramètres",
@@ -140,7 +141,7 @@ def draw(patch, prediction):
 
     # Size the figure from the drawing, so the text keeps its size in points.
     x0, x1 = -IMAGE / 2 - 0.1, x + IMAGE / 2 + 0.1
-    y0, y1 = level(8) - 0.5, BOTTOM + IMAGE + 2.1
+    y0, y1 = level(8) - 0.5, BOTTOM + IMAGE + 1.45
     ax.set_xlim(x0, x1)
     ax.set_ylim(y0, y1)
     fig.set_size_inches((x1 - x0) * INCH, (y1 - y0) * INCH)
